@@ -4,9 +4,9 @@ use std::fmt;
 use salvo::routing::Router;
 use url::Url;
 
-use crate::discover::{discover, normalize_path, route_from_meta, FoundRoute, Registry};
-use crate::xml::{comment_text, escape_xml};
-use crate::{is_w3c_datetime, ChangeFreq, Priority, SitemapError};
+use super::discover::{discover, normalize_path, route_from_meta, FoundRoute, Registry};
+use super::xml::{comment_text, escape_xml};
+use super::{is_w3c_datetime, ChangeFreq, Priority, SitemapError};
 
 /// One `<url>` entry.
 #[derive(Debug, Clone, PartialEq)]

@@ -4,8 +4,8 @@ use std::collections::{BTreeMap, HashMap};
 use salvo::http::Method;
 use salvo::routing::{FilterInfo, Router};
 
-use crate::record::{records, SitemapRecord};
-use crate::{ChangeFreq, Priority, SitemapError, SitemapUrl};
+use super::record::{records, SitemapRecord};
+use super::{ChangeFreq, Priority, SitemapError, SitemapUrl};
 
 #[derive(Clone, Debug)]
 pub(crate) struct FoundRoute {
