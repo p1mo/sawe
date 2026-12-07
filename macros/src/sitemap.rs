@@ -426,19 +426,19 @@ fn parse_items(input: TokenStream2) -> syn::Result<Vec<Item>> {
 fn host_crate() -> syn::Result<syn::Path> {
     // Rustdoc compiles examples as a crate with the library's own name, so
     // proc-macro-crate reports `Itself` even though `crate::` is the doctest.
-    // `::salvo_sitemap` is the dependency name for real users and that doctest.
-    // Inside this crate, `extern crate self as salvo_sitemap` makes the same
+    // `::sawe::sitemap` is the dependency name for real users and that doctest.
+    // Inside this crate, `extern crate self as sawe::sitemap` makes the same
     // path resolve.
-    match proc_macro_crate::crate_name("salvo-sitemap") {
+    match proc_macro_crate::crate_name("sawe::sitemap") {
         Ok(proc_macro_crate::FoundCrate::Name(name)) => {
             let ident = Ident::new(&name, Span::call_site());
             Ok(parse_quote!(::#ident))
         }
-        Ok(proc_macro_crate::FoundCrate::Itself) | Err(_) => Ok(parse_quote!(::salvo_sitemap)),
+        Ok(proc_macro_crate::FoundCrate::Itself) | Err(_) => Ok(parse_quote!(::sawe::sitemap)),
     }
 }
 
-/// Keep the macro's datetime check aligned with `salvo_sitemap::is_w3c_datetime`.
+/// Keep the macro's datetime check aligned with `sawe::sitemap::is_w3c_datetime`.
 fn is_w3c_datetime(value: &str) -> bool {
     let bytes = value.as_bytes();
     if bytes.len() < 10 || !is_date(&bytes[..10]) {
