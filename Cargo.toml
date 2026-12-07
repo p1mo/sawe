@@ -1,6 +1,6 @@
 [package]
 name = "sawe"
-version = "0.1.9"
+version = "0.1.10"
 edition = "2021"
 description = "wrapper for salvo with sqlx, handlebars, markdown, uiicons & SEO rendering"
 license = "MIT OR Apache-2.0"
@@ -25,6 +25,7 @@ features = [
   "md",
   "seo",
   "seo-google",
+  "sitemap",
   "templates",
   "templates-build",
 ]
@@ -35,11 +36,12 @@ members = ["macros"]
 [features]
 default = []
 
-all = [ "db", "docs", "fsread-par", "md", "templates", "templates-build", "seo", "seo-google" ]
+all = [ "db", "docs", "fsread-par", "md", "templates", "templates-build", "seo", "seo-google", "sitemap" ]
+all-pg = [ "db-pg", "docs", "fsread-par", "md", "templates", "templates-build", "seo", "seo-google", "sitemap" ]
 
-db = [ "db-pg", "db-sqlite" ]
-db-pg = [ "dep:sqlx", "sqlx/postgres", "sqlx/ipnet", "sqlx/json" ]
+db = [ "dep:sqlx" ]
 db-sqlite = [ "dep:sqlx", "sqlx/sqlite" ]
+db-pg = [ "dep:sqlx", "sqlx/postgres", "sqlx/ipnet", "sqlx/uuid", "sqlx/json" ]
 
 docs = [ "dep:globset", "dep:handlebars", "salvo/oapi" ]
 
@@ -50,6 +52,8 @@ md = [ "dep:comrak", "dep:globset" ]
 
 seo = []
 seo-google = []
+
+sitemap = []
 
 templates = [ "dep:handlebars", "dep:globset", "dep:uiicons" ]
 templates-build = [ "dep:uiicons", "uiicons/build" ]
@@ -78,7 +82,7 @@ rayon = { version = "1.12.0", optional = true }
 handlebars = { version = "6.4.4", optional = true }
 uiicons = { version = "0.1.6", optional = true, features = ["build"] }
 globset = { version = "0.4.21", optional = true, features = ["serde1"] }
-sqlx = { version = "0.9.1", optional = true, features = [ "any", "derive", "macros", "migrate", "uuid", "chrono", "bstr", "rust_decimal", "runtime-tokio", "tls-rustls-aws-lc-rs" ] }
+sqlx = { version = "0.9.1", optional = true, features = [ "any", "derive", "macros", "migrate", "time", "bstr", "rust_decimal", "runtime-tokio", "tls-rustls-aws-lc-rs" ] }
 
 # Internal
 sawe_macros = { version = "0.1.1", path = "macros" }

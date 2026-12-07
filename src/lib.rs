@@ -5,9 +5,9 @@ pub use server::*;
 
 
 
-#[cfg(feature = "db")]
+#[cfg(any(feature = "db", feature = "db-pg", feature = "db-sqlite"))]
 pub mod database;
-#[cfg(feature = "db")]
+#[cfg(any(feature = "db", feature = "db-pg", feature = "db-sqlite"))]
 pub use database::*;
 
 
@@ -30,6 +30,13 @@ pub use markdown::*;
 pub mod seo;
 #[cfg(feature = "seo")]
 pub use seo::*;
+
+
+
+#[cfg(feature = "sitemap")]
+pub mod sitemap;
+#[cfg(feature = "sitemap")]
+pub use sitemap::*;
 
 
 
