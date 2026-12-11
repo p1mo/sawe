@@ -74,6 +74,7 @@ pub enum Error {
     #[error(transparent)]
     SerdeJson(#[from] serde_json::Error),
 
+    #[cfg(any(feature = "templates", feature = "templates-build"))]
     #[error(transparent)]
     UiIconsError(#[from] uiicons::Error),
     
