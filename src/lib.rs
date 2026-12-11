@@ -47,8 +47,14 @@ pub use templates::*;
 #[cfg(feature = "templates")]
 pub use handlebars;
 
-#[cfg(feature = "templates-build")]
-pub use uiicons::build as build_uiicons;
+
+pub fn build() -> Result<(), Error> {
+
+    #[cfg(feature = "templates-build")]
+    uiicons::build()?;
+
+    Ok(())
+}
 
 
 
@@ -67,6 +73,9 @@ pub enum Error {
     ParseIntError(#[from] std::num::ParseIntError),
     #[error(transparent)]
     SerdeJson(#[from] serde_json::Error),
+
+    #[error(transparent)]
+    UiIconsError(#[from] uiicons::Error),
     
     #[error(transparent)]
     ServerError(#[from] ServerError),

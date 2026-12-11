@@ -1,8 +1,7 @@
 mod extensions;
 pub use extensions::*;
 
-pub use uiicons::{EmbededIcons, embeded_icons};
-pub use uiicons::build as build_uiicons;
+pub use uiicons::{EmbeddedIcons, embedded_icons};
 
 
 use std::sync::{Arc, RwLock};
@@ -16,15 +15,13 @@ use crate::Directory;
 
 
 
-
-
 pub struct Templates<T>
 where 
     T: PartialEq + Send + Sync
 {
     engine: Handlebars<'static>,
     entrys: Vec<(T, Directory)>,
-    icon_list: Vec<(T, EmbededIcons)>,
+    icon_list: Vec<(T, EmbeddedIcons)>,
 }
 
 impl<T: PartialEq + Send + Sync> Templates<T> {
@@ -37,7 +34,7 @@ impl<T: PartialEq + Send + Sync> Templates<T> {
         }))
     }
     
-    pub fn new_with_icons(entry_key: T, icons: EmbededIcons) -> Arc<RwLock<Templates<T>>> {
+    pub fn new_with_icons(entry_key: T, icons: EmbeddedIcons) -> Arc<RwLock<Templates<T>>> {
         Arc::new(RwLock::new(Self {
             engine: Handlebars::new(),
             entrys: Vec::new(),
