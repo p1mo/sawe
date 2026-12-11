@@ -40,12 +40,12 @@ mod discover;
 mod error;
 mod freq;
 mod record;
-mod sitemap;
+mod sitemaps;
 mod xml;
 
 pub use error::SitemapError;
 pub use freq::{is_w3c_datetime, ChangeFreq, Priority};
-pub use sitemap::{RouterSitemap, Sitemap, SitemapUrl};
+pub use sitemaps::{RouterSitemap, Sitemap, SitemapUrl};
 
 #[doc(hidden)]
 pub use inventory;
