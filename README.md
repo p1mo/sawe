@@ -8,8 +8,6 @@
 [![Documentation](https://img.shields.io/docsrs/sawe?style=for-the-badge)](https://docs.rs/sawe)
 [![License](https://img.shields.io/crates/l/sawe?style=for-the-badge)](LICENSE_MIT)
 
-**HTTP/3 · TLS · SQLx · Handlebars · MD · UIICONS · SEO · JSON-LD · OpenAPI**
-
 </div>
 
 ---

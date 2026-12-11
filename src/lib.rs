@@ -5,9 +5,9 @@ pub use server::*;
 
 
 
-#[cfg(feature = "db")]
+#[cfg(any(feature = "db", feature = "db-pg", feature = "db-sqlite"))]
 pub mod database;
-#[cfg(feature = "db")]
+#[cfg(any(feature = "db", feature = "db-pg", feature = "db-sqlite"))]
 pub use database::*;
 
 
@@ -33,6 +33,13 @@ pub use seo::*;
 
 
 
+#[cfg(feature = "sitemap")]
+pub mod sitemap;
+#[cfg(feature = "sitemap")]
+pub use sitemap::*;
+
+
+
 #[cfg(feature = "templates")]
 pub mod templates;
 #[cfg(feature = "templates")]
@@ -40,8 +47,14 @@ pub use templates::*;
 #[cfg(feature = "templates")]
 pub use handlebars;
 
-#[cfg(feature = "templates-build")]
-pub use uiicons::build as build_uiicons;
+
+pub fn build() -> Result<(), Error> {
+
+    #[cfg(feature = "templates-build")]
+    uiicons::build()?;
+
+    Ok(())
+}
 
 
 
@@ -60,6 +73,10 @@ pub enum Error {
     ParseIntError(#[from] std::num::ParseIntError),
     #[error(transparent)]
     SerdeJson(#[from] serde_json::Error),
+
+    #[cfg(any(feature = "templates", feature = "templates-build"))]
+    #[error(transparent)]
+    UiIconsError(#[from] uiicons::Error),
     
     #[error(transparent)]
     ServerError(#[from] ServerError),
