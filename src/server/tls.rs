@@ -5,19 +5,26 @@ use rcgen::{generate_simple_self_signed, CertifiedKey};
 
 static DEFAULT_HOSTS: &[&str] = &[ "localhost", "127.0.0.1", "0.0.0.0", "::1", "::" ];
 
+
+
 pub fn generate_or_load_self_signed(
-    path: impl AsRef<std::path::Path> + Copy,
+    cert_path: impl AsRef<std::path::Path> + Copy,
+    keys_path: impl AsRef<std::path::Path> + Copy,
     subject_alt_names: Option<Vec<&str>>
 ) -> Result<(Vec<u8>, Vec<u8>), TlsServerError> {
+
+    let k_path = keys_path.as_ref();
+    let c_path = cert_path.as_ref();
     
-    if !path.as_ref().exists() {
-        std::fs::create_dir_all(path)?;
+    if !k_path.exists() {
+        std::fs::create_dir_all(k_path)?;
+    }
+    
+    if !c_path.exists() {
+        std::fs::create_dir_all(c_path)?;
     }
 
-    let key = path.as_ref().join("key.pem");
-    let certs = path.as_ref().join("certs.pem");
-
-    if !key.exists() && !certs.exists() {
+    if !k_path.exists() && !c_path.exists() {
         let CertifiedKey { cert, signing_key } = generate_simple_self_signed(
             subject_alt_names
                 .unwrap_or(DEFAULT_HOSTS.to_vec())
@@ -25,24 +32,31 @@ pub fn generate_or_load_self_signed(
                 .map(|i| i.to_string())
                 .collect::<Vec<String>>()
         ).unwrap();
-        std::fs::write(&key, signing_key.serialize_pem())?;
-        std::fs::write(&certs, cert.pem())?;
+        std::fs::write(&k_path, signing_key.serialize_pem())?;
+        std::fs::write(&c_path, cert.pem())?;
     }
 
-    Ok((std::fs::read(certs)?, std::fs::read(key)?))
+    Ok((std::fs::read(c_path)?, std::fs::read(k_path)?))
 
 }
 
+
+
 pub fn create_rustls_config(
-    path: impl AsRef<std::path::Path> + Copy,
+    cert_path: impl AsRef<std::path::Path> + Copy,
+    keys_path: impl AsRef<std::path::Path> + Copy,
     subject_alt_names: Option<Vec<&str>>
 ) -> Result<RustlsConfig, TlsServerError> {
 
-    let tls = generate_or_load_self_signed(path.as_ref(), subject_alt_names)?;
+    let tls = generate_or_load_self_signed(cert_path, keys_path, subject_alt_names)?;
 
     Ok(RustlsConfig::new(Keycert::new().cert(tls.0).key(tls.1)))
 
 }
+
+
+
+
 
 #[derive(Debug, thiserror::Error)]
 pub enum TlsServerError {

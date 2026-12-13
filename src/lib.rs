@@ -81,6 +81,10 @@ pub enum Error {
     #[error(transparent)]
     ServerError(#[from] ServerError),
     
+    #[cfg(feature = "proxy")]
+    #[error(transparent)]
+    ProxyError(#[from] ProxyError),
+    
     #[cfg(feature = "db")]
     #[error(transparent)]
     DatabaseError(#[from] DatabaseError),
