@@ -15,13 +15,16 @@ pub fn generate_or_load_self_signed(
 
     let k_path = keys_path.as_ref();
     let c_path = cert_path.as_ref();
+
+    let k_dir = k_path.parent().unwrap();
+    let c_dir = c_path.parent().unwrap();
     
-    if !k_path.exists() {
-        std::fs::create_dir_all(k_path)?;
+    if !k_dir.exists() {
+        std::fs::create_dir_all(k_dir)?;
     }
     
-    if !c_path.exists() {
-        std::fs::create_dir_all(c_path)?;
+    if !c_dir.exists() {
+        std::fs::create_dir_all(c_dir)?;
     }
 
     if !k_path.exists() && !c_path.exists() {
