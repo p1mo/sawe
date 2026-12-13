@@ -5,6 +5,13 @@ mod docs;
 #[cfg(all(feature = "fsread", feature = "docs"))]
 pub use docs::*;
 
+#[cfg(feature = "proxy")]
+mod proxy;
+#[cfg(feature = "proxy")]
+pub use proxy::*;
+
+
+
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -15,10 +22,12 @@ use salvo::prelude::*;
 use salvo::catcher::Catcher;
 
 
+
 /// # Setup Server
 /// ### http3 **(quic)**, http2 / http1 **(tcp)**
 pub struct WebServer {
-    tls: PathBuf,
+    cert_path: PathBuf,
+    keys_path: PathBuf,
     router: Router,
     catcher: Catcher,
 
@@ -40,7 +49,8 @@ impl WebServer {
         catcher: Catcher,
         timeout: Option<Duration>,
         addr: &str,
-        tls: impl AsRef<std::path::Path>,
+        cert_path: impl AsRef<std::path::Path>,
+        keys_path: impl AsRef<std::path::Path>,
         subject_alt_names: Option<Vec<&'static str>>,
     ) -> Result<Self, ServerError> {
         Ok(Self {
@@ -49,7 +59,8 @@ impl WebServer {
             router: router,
             catcher: catcher,
             subject_alt_names,
-            tls: tls.as_ref().to_path_buf(),
+            cert_path: cert_path.as_ref().to_path_buf(),
+            keys_path: keys_path.as_ref().to_path_buf(),
 
             #[cfg(all(feature = "fsread", feature = "docs"))]
             oapi: None,
@@ -94,14 +105,16 @@ impl WebServer {
             }
         };
 
-        let tls_path = self.tls.as_path();
-        let config = tls::create_rustls_config(tls_path, self.subject_alt_names.clone())?;
-        let listener = TcpListener::new(self.addr).rustls(config.clone());
 
+
+        let config = tls::create_rustls_config(self.cert_path.as_path(), self.keys_path.as_path(), self.subject_alt_names.clone())?;
+        let listener = TcpListener::new(self.addr).rustls(config.clone());
         let acceptor = QuinnListener::new(config.build_quinn_config().unwrap(), self.addr).join(listener).bind().await;
         let service = Service::new(router).hoop(ForceHttps::new().https_port(self.addr.port()));
         let server = Server::new(acceptor);
         let handle = server.handle();
+
+
 
         tokio::spawn(async move {
 
