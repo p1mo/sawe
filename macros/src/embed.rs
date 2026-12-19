@@ -4,7 +4,7 @@ use quote::{format_ident, quote};
 use std::{
     any::Any,
     env, fs,
-    io::{self, Write},
+    io::Write,
     path::{Path, PathBuf},
     thread,
 };
@@ -12,37 +12,84 @@ use std::{
 type Result<T> = std::result::Result<T, String>;
 
 const TRACK_ORIGINALS: bool = true;
-const WORKER_STACK: usize = 16 * 1024 * 1024;
+/// Nested asset trees are usually wide, not deep. Past this, a symlink cycle
+/// that canonicalisation could not name is more likely than a real tree.
+const MAX_DEPTH: usize = 256;
+/// Compress a bounded batch so a large tree does not hold every encoded
+/// buffer and its token literal at the same time.
+const PACK_BATCH: usize = 64;
 
+/// Expand `embed_dir!` into a `sawe::fsread::Directory`.
+///
+/// The walk is depth-first and sorted. A directory entry is emitted before the
+/// entries under it, at every level, so nested files are part of the embed.
+///
+/// # Errors
+///
+/// Returns a message suitable for `compile_error!` when the invocation, the
+/// directory tree, or compression is invalid. Broken symlinks, unreadable
+/// entries, and symlink cycles are errors: a nested tree is never embedded
+/// only in part, and a cycle cannot hang the compiler.
 pub fn expand(input: TokenStream) -> Result<TokenStream> {
     let options = Options::parse(input)?;
 
-    let manifest = env::var("CARGO_MANIFEST_DIR")
-        .map_err(|_| "CARGO_MANIFEST_DIR is not set".to_owned())?;
+    let manifest =
+        env::var("CARGO_MANIFEST_DIR").map_err(|_| "CARGO_MANIFEST_DIR is not set".to_owned())?;
     let root = PathBuf::from(manifest).join(&options.path);
-    if !root.is_dir() {
+    let krate = sawe_crate()?;
+    embed_directory(&root, options.show_root, options.profile, &krate)
+}
+
+fn sawe_crate() -> Result<TokenStream> {
+    Ok(
+        match proc_macro_crate::crate_name("sawe")
+            .map_err(|e| format!("`sawe` must be a dependency: {e}"))?
+        {
+            FoundCrate::Itself => quote!(crate),
+            FoundCrate::Name(name) => {
+                let name = format_ident!("{}", name);
+                quote!(::#name)
+            }
+        },
+    )
+}
+
+fn embed_directory(
+    root: &Path,
+    show_root: bool,
+    profile: Profile,
+    krate: &TokenStream,
+) -> Result<TokenStream> {
+    if !root.exists() {
         return Err(format!("directory does not exist: {}", root.display()));
     }
+    if !root.is_dir() {
+        return Err(format!("not a directory: {}", root.display()));
+    }
 
-    let krate = match proc_macro_crate::crate_name("sawe")
-        .map_err(|e| format!("`sawe` must be a dependency: {e}"))?
-    {
-        FoundCrate::Itself => quote!(crate),
-        FoundCrate::Name(name) => {
-            let name = format_ident!("{}", name);
-            quote!(::#name)
-        }
-    };
-
-    let prefix = root.file_name().filter(|_| options.show_root).unwrap_or_default();
     let mut items = Vec::new();
-    collect(&root, Path::new(prefix), &mut items)?;
+    let mut ancestors = Vec::new();
+    collect(
+        root,
+        &root_prefix(root, show_root)?,
+        &mut items,
+        &mut ancestors,
+        0,
+    )?;
 
-    // Each compressed buffer is consumed (and freed) as soon as its literal exists.
-    let packed = pack_all(&items, options.profile)?;
+    // Literals are built per batch. The compressed `Vec` is dropped as soon as
+    // its byte-string token exists, instead of after the whole tree is packed.
     let mut entries = TokenStream::new();
-    for (item, packed) in items.into_iter().zip(packed) {
-        entries.extend(entry(item, packed, &krate, options.profile));
+    for batch in items.chunks(PACK_BATCH) {
+        let packed = pack_all(batch, profile)?;
+        if packed.len() != batch.len() {
+            return Err(
+                "internal error: compression workers returned the wrong number of buffers".into(),
+            );
+        }
+        for (item, bytes) in batch.iter().zip(packed) {
+            entries.extend(entry(item, bytes, krate, profile));
+        }
     }
 
     Ok(quote!(#krate::fsread::Directory { entries: vec![#entries] }))
@@ -52,6 +99,7 @@ pub fn expand(input: TokenStream) -> Result<TokenStream> {
 // Argument parsing (path first, remaining options in any order)
 // ---------------------------------------------------------------------------
 
+#[derive(Debug)]
 struct Options {
     path: String,
     show_root: bool,
@@ -65,15 +113,19 @@ impl Options {
 
         let (mut show_root, mut profile) = (None, None);
         for segment in segments {
+            if segment.is_empty() {
+                continue;
+            }
+            if let Some(flag) = parse_bool(&segment) {
+                set_once(&mut show_root, flag, "show_root flag")?;
+                continue;
+            }
             match segment.as_slice() {
-                [] => {}
-                [TokenTree::Literal(_)] => {
-                    return Err("unexpected string literal; the path must be the first argument and can only be given once".into());
+                [TokenTree::Literal(lit)] => {
+                    return Err(format!(
+                        "unexpected literal `{lit}`; the path must be the first argument and can only be given once"
+                    ));
                 }
-                [TokenTree::Ident(i)] if i == "true" || i == "false" => {
-                    set_once(&mut show_root, i == "true", "show_root flag")?;
-                }
-                // `Compression::Balanced` or `Balanced`: only the last identifier counts.
                 tokens => {
                     let value = Profile::from_name(&profile_name(tokens)?)?;
                     set_once(&mut profile, value, "compression profile")?;
@@ -89,6 +141,21 @@ impl Options {
     }
 }
 
+/// `true` / `false` are identifiers in current rustc, but accept a literal too
+/// so a toolchain that tokenises them as bool literals still parses.
+fn parse_bool(tokens: &[TokenTree]) -> Option<bool> {
+    let text = match tokens {
+        [TokenTree::Ident(ident)] => ident.to_string(),
+        [TokenTree::Literal(lit)] => lit.to_string(),
+        _ => return None,
+    };
+    match text.as_str() {
+        "true" => Some(true),
+        "false" => Some(false),
+        _ => None,
+    }
+}
+
 fn parse_path(segment: Option<&[TokenTree]>) -> Result<String> {
     let Some([TokenTree::Literal(lit)]) = segment else {
         return Err("the first argument must be the directory path as a string literal".into());
@@ -99,7 +166,9 @@ fn parse_path(segment: Option<&[TokenTree]>) -> Result<String> {
         .filter(|t| !t.is_empty() && !t.contains('\\'))
         .map(str::to_owned)
         .ok_or_else(|| {
-            format!("the path must be a plain, non-empty string literal without escapes (use `/` as separator), got {text}")
+            format!(
+                "the path must be a plain, non-empty string literal without escapes (use `/` as separator), got {text}"
+            )
         })
 }
 
@@ -107,7 +176,9 @@ fn split_commas(input: TokenStream) -> Vec<Vec<TokenTree>> {
     let (mut segments, mut current) = (Vec::new(), Vec::new());
     for token in input {
         match token {
-            TokenTree::Punct(p) if p.as_char() == ',' => segments.push(std::mem::take(&mut current)),
+            TokenTree::Punct(p) if p.as_char() == ',' => {
+                segments.push(std::mem::take(&mut current))
+            }
             token => current.push(token),
         }
     }
@@ -143,7 +214,7 @@ fn set_once<T>(slot: &mut Option<T>, value: T, what: &str) -> Result<()> {
 // Compression
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Profile {
     None,
     Fast,
@@ -162,8 +233,8 @@ impl Profile {
             "Maximum" => Self::Maximum,
             other => {
                 return Err(format!(
-                    "unknown compression profile `{other}`; use None, Fast, Balanced, Best, or Maximum"
-                ))
+                "unknown compression profile `{other}`; use None, Fast, Balanced, Best, or Maximum"
+            ))
             }
         })
     }
@@ -205,6 +276,7 @@ impl Profile {
 /// A directory (`file == None`) or a file with its canonical absolute path.
 /// Paths are checked for UTF-8 once, here, so code generation cannot fail.
 struct Item {
+    /// Virtual path using `/`, independent of the host separator.
     relative: String,
     file: Option<String>,
 }
@@ -215,36 +287,145 @@ fn utf8(path: &Path) -> Result<String> {
         .ok_or_else(|| format!("path is not valid UTF-8: {}", path.display()))
 }
 
-/// Depth-first, sorted walk: a directory entry comes before its children.
-fn collect(dir: &Path, rel: &Path, items: &mut Vec<Item>) -> Result<()> {
-    let mut names = fs::read_dir(dir)
-        .map_err(|e| format!("cannot read {}: {e}", dir.display()))?
-        .map(|entry| entry.map(|e| e.file_name()))
-        .collect::<io::Result<Vec<_>>>()
-        .map_err(|e| format!("cannot read an entry of {}: {e}", dir.display()))?;
-    names.sort_unstable();
+fn root_prefix(root: &Path, show_root: bool) -> Result<String> {
+    if !show_root {
+        return Ok(String::new());
+    }
+    match root.file_name() {
+        Some(name) => name
+            .to_str()
+            .map(str::to_owned)
+            .ok_or_else(|| format!("directory name is not valid UTF-8: {}", root.display())),
+        None => Ok(String::new()),
+    }
+}
 
-    for name in names {
-        let path = dir.join(&name);
-        let rel = rel.join(&name);
+fn join_rel(parent: &str, name: &str) -> String {
+    if parent.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{parent}/{name}")
+    }
+}
 
-        // Follows symlinks; anything unreadable or neither file nor dir is skipped.
-        let Ok(meta) = fs::metadata(&path) else { continue };
-        if meta.is_dir() {
-            items.push(Item { relative: utf8(&rel)?, file: None });
-            collect(&path, &rel, items)?;
-        } else if meta.is_file() {
-            let absolute = fs::canonicalize(&path)
-                .map_err(|e| format!("cannot resolve {}: {e}", path.display()))?;
-            items.push(Item { relative: utf8(&rel)?, file: Some(utf8(&absolute)?) });
-        }
+/// Strip the Windows verbatim prefix so `include_bytes!` sees a normal path.
+fn include_bytes_path(path: &Path) -> Result<String> {
+    let text = utf8(path)?;
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return Ok(format!(r"\\{rest}"));
+    }
+    Ok(text.strip_prefix(r"\\?\").unwrap_or(&text).to_owned())
+}
+
+/// Depth-first, sorted walk: a directory entry comes before its children,
+/// and each nested directory is walked the same way.
+fn collect(
+    dir: &Path,
+    rel: &str,
+    items: &mut Vec<Item>,
+    ancestors: &mut Vec<PathBuf>,
+    depth: usize,
+) -> Result<()> {
+    if depth > MAX_DEPTH {
+        return Err(format!(
+            "directory tree is deeper than {MAX_DEPTH} at {}; refusing to embed it",
+            dir.display()
+        ));
+    }
+
+    // Identity is the canonical directory. A symlink back to an ancestor would
+    // otherwise recurse forever inside the compiler.
+    let canon =
+        fs::canonicalize(dir).map_err(|e| format!("cannot resolve {}: {e}", dir.display()))?;
+    if ancestors.contains(&canon) {
+        return Err(format!(
+            "symlink cycle: {} resolves to {}, which is already on the embed path",
+            dir.display(),
+            canon.display()
+        ));
+    }
+    ancestors.push(canon);
+    let result = collect_entries(dir, rel, items, ancestors, depth);
+    ancestors.pop();
+    result
+}
+
+fn collect_entries(
+    dir: &Path,
+    rel: &str,
+    items: &mut Vec<Item>,
+    ancestors: &mut Vec<PathBuf>,
+    depth: usize,
+) -> Result<()> {
+    let mut names = Vec::new();
+    for entry in fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))? {
+        let entry = entry.map_err(|e| format!("cannot read an entry of {}: {e}", dir.display()))?;
+        let file_name = entry.file_name();
+        let name = file_name
+            .to_str()
+            .ok_or_else(|| format!("path is not valid UTF-8: {}", entry.path().display()))?;
+        names.push((name.to_owned(), entry.path()));
+    }
+    names.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+
+    for (name, path) in names {
+        let child = join_rel(rel, &name);
+        classify(&path, child, items, ancestors, depth)?;
     }
     Ok(())
 }
 
+fn classify(
+    path: &Path,
+    rel: String,
+    items: &mut Vec<Item>,
+    ancestors: &mut Vec<PathBuf>,
+    depth: usize,
+) -> Result<()> {
+    let meta =
+        fs::symlink_metadata(path).map_err(|e| format!("cannot stat {}: {e}", path.display()))?;
+    let file_type = meta.file_type();
+
+    if file_type.is_symlink() {
+        let target = fs::metadata(path)
+            .map_err(|e| format!("cannot follow symlink {}: {e}", path.display()))?;
+        if target.is_dir() {
+            items.push(Item {
+                relative: rel.clone(),
+                file: None,
+            });
+            collect(path, &rel, items, ancestors, depth + 1)?;
+        } else if target.is_file() {
+            items.push(file_item(path, rel)?);
+        }
+        // Symlink to a socket, fifo, or device: nothing to embed.
+        return Ok(());
+    }
+
+    if file_type.is_dir() {
+        items.push(Item {
+            relative: rel.clone(),
+            file: None,
+        });
+        collect(path, &rel, items, ancestors, depth + 1)?;
+    } else if file_type.is_file() {
+        items.push(file_item(path, rel)?);
+    }
+    Ok(())
+}
+
+fn file_item(path: &Path, relative: String) -> Result<Item> {
+    let absolute =
+        fs::canonicalize(path).map_err(|e| format!("cannot resolve {}: {e}", path.display()))?;
+    Ok(Item {
+        relative,
+        file: Some(include_bytes_path(&absolute)?),
+    })
+}
+
 // ---------------------------------------------------------------------------
-// Compression driver (workers return plain bytes: proc_macro types are
-// main-thread only) and code generation
+// Compression driver (workers return plain bytes; the literal is built on
+// the calling thread so the buffer can be dropped immediately) and codegen
 // ---------------------------------------------------------------------------
 
 /// `Some(bytes)` if the file is stored compressed, `None` if it is embedded as is.
@@ -253,7 +434,9 @@ fn pack(item: &Item, profile: Profile) -> Result<Option<Vec<u8>>> {
         return Ok(None);
     };
     let data = fs::read(file).map_err(|e| format!("cannot read {file}: {e}"))?;
-    let mut packed = profile.compress(&data).map_err(|e| format!("{file}: {e}"))?;
+    let mut packed = profile
+        .compress(&data)
+        .map_err(|e| format!("{file}: {e}"))?;
 
     if packed.len() >= data.len() {
         return Ok(None);
@@ -262,47 +445,67 @@ fn pack(item: &Item, profile: Profile) -> Result<Option<Vec<u8>>> {
     Ok(Some(packed))
 }
 
-/// Packs all items in order, on several threads when a compression profile is
+fn worker_count(items: &[Item], profile: Profile) -> usize {
+    if profile == Profile::None || items.len() <= 1 {
+        return 1;
+    }
+    thread::available_parallelism()
+        .map_or(1, |n| n.get())
+        .min(items.len())
+}
+
+/// Packs items in order. Compression runs on several threads when a profile is
 /// active. Worker failures, including panics, come back as an error message.
 fn pack_all(items: &[Item], profile: Profile) -> Result<Vec<Option<Vec<u8>>>> {
-    let threads = match profile {
-        Profile::None => 1,
-        _ => thread::available_parallelism().map_or(1, |n| n.get()),
-    }
-    .min(items.len());
-
+    let threads = worker_count(items, profile);
     if threads <= 1 {
         return items.iter().map(|item| pack(item, profile)).collect();
     }
 
+    let chunk_size = items.len().div_ceil(threads);
     thread::scope(|scope| {
-        let workers = items
-            .chunks(items.len().div_ceil(threads))
-            .map(|chunk| {
-                thread::Builder::new()
-                    .stack_size(WORKER_STACK)
-                    .spawn_scoped(scope, move || {
-                        chunk.iter().map(|item| pack(item, profile)).collect::<Result<Vec<_>>>()
-                    })
-                    .map_err(|e| format!("cannot start a worker thread: {e}"))
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let mut handles = Vec::new();
+        for chunk in items.chunks(chunk_size) {
+            handles.push(scope.spawn(move || {
+                chunk
+                    .iter()
+                    .map(|item| pack(item, profile))
+                    .collect::<Result<Vec<_>>>()
+            }));
+        }
 
         let mut packed = Vec::with_capacity(items.len());
-        for worker in workers {
-            let part = worker
-                .join()
-                .map_err(|p| format!("worker thread panicked: {}", panic_message(&*p)))??;
-            packed.extend(part);
+        let mut error = None;
+        for handle in handles {
+            match handle.join() {
+                Ok(Ok(part)) if error.is_none() => packed.extend(part),
+                Ok(Ok(_)) => {}
+                Ok(Err(err)) => {
+                    error.get_or_insert(err);
+                }
+                Err(payload) => {
+                    error.get_or_insert_with(|| {
+                        format!("worker thread panicked: {}", panic_message(&*payload))
+                    });
+                }
+            }
         }
-        Ok(packed)
+        match error {
+            Some(err) => Err(err),
+            None => Ok(packed),
+        }
     })
 }
 
-fn entry(item: Item, packed: Option<Vec<u8>>, _crate: &TokenStream, profile: Profile) -> TokenStream {
-    let path = item.relative;
-    let Some(file) = item.file else {
-        return quote!(#_crate::fsread::Entry::embedded_dir(::std::path::PathBuf::from(#path)),);
+fn entry(
+    item: &Item,
+    packed: Option<Vec<u8>>,
+    krate: &TokenStream,
+    profile: Profile,
+) -> TokenStream {
+    let path = &item.relative;
+    let Some(file) = item.file.as_deref() else {
+        return quote!(#krate::fsread::Entry::embedded_dir(::std::path::PathBuf::from(#path)),);
     };
 
     let (data, codec) = match packed {
@@ -321,10 +524,10 @@ fn entry(item: Item, packed: Option<Vec<u8>>, _crate: &TokenStream, profile: Pro
     };
     let codec = format_ident!("{}", codec);
 
-    quote!(#_crate::fsread::Entry::embedded_file(
+    quote!(#krate::fsread::Entry::embedded_file(
         ::std::path::PathBuf::from(#path),
         #data,
-        #_crate::fsread::Codec::#codec
+        #krate::fsread::Codec::#codec
     ),)
 }
 

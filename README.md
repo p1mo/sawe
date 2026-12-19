@@ -6,6 +6,7 @@
 
 [![Crates.io](https://img.shields.io/crates/v/sawe?style=for-the-badge)](https://crates.io/crates/sawe)
 [![Documentation](https://img.shields.io/docsrs/sawe?style=for-the-badge)](https://docs.rs/sawe)
+[![Deps.rs Repository Dependencies](https://img.shields.io/deps-rs/repo/github/p1mo/sawe?style=for-the-badge)](https://deps.rs/crate/sawe/latest)
 [![License](https://img.shields.io/crates/l/sawe?style=for-the-badge)](LICENSE_MIT)
 
 </div>
