@@ -1,6 +1,6 @@
 [package]
 name = "sawe"
-version = "0.1.14"
+version = "0.1.15"
 edition = "2021"
 description = "wrapper for salvo with sqlx, handlebars, markdown, uiicons & SEO rendering"
 license = "MIT OR Apache-2.0"
@@ -91,4 +91,4 @@ globset = { version = "0.4.22", optional = true, features = ["serde1"] }
 sqlx = { version = "0.9.1", default-features = false, optional = true }
 
 # Internal
-sawe_macros = { version = "0.1.2", path = "macros" }
+sawe_macros = { version = "0.1.3", path = "macros" }
