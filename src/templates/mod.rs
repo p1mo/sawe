@@ -9,7 +9,7 @@ use std::sync::{Arc, RwLock};
 use globset::Glob;
 use handlebars::Handlebars;
 
-use crate::Directory;
+use crate::UFS;
 
 
 
@@ -20,7 +20,7 @@ where
     T: PartialEq + Send + Sync
 {
     engine: Handlebars<'static>,
-    entrys: Vec<(T, Directory)>,
+    entrys: Vec<(T, UFS)>,
     icon_list: Vec<(T, EmbeddedIcons)>,
 }
 
@@ -42,7 +42,7 @@ impl<T: PartialEq + Send + Sync> Templates<T> {
         }))
     }
 
-    pub fn add(&mut self, entry_key: T, entry: Directory) -> Result<(), TemplatesError> {
+    pub fn add(&mut self, entry_key: T, entry: UFS) -> Result<(), TemplatesError> {
         match self.entrys.iter().find(|i| i.0 == entry_key).is_some() {
             true => Err(TemplatesError::KeyExists()),
             false => {
@@ -52,38 +52,39 @@ impl<T: PartialEq + Send + Sync> Templates<T> {
         }
     }
 
-    pub fn get_entry(&self, entry_key: T) -> Result<&Directory, TemplatesError> {
+    pub fn get_entry(&self, entry_key: T) -> Result<&UFS, TemplatesError> {
         match self.entrys.iter().find(|i| i.0 == entry_key) {
             Some((_, entry)) => Ok(entry),
             None => Err(TemplatesError::KeyNotFound()),
         }
     }
 
-    pub fn find(&self, entry_key: T, search: &str) -> Result<Option<Arc<[u8]>>, TemplatesError> {
+    pub fn find(&self, entry_key: T, search: &str) -> Result<Vec<u8>, TemplatesError> {
         let matcher = Glob::new(search)?.compile_matcher();
         match self.entrys.iter().find(|i| i.0 == entry_key) {
             Some((_, entry)) => Ok(
                 entry
                     .iter()
-                    .find(|item| matcher.is_match(item.path.display().to_string().replace("\\", "/")))
-                    .map(|item| item.bytes())
-                    .ok_or(TemplatesError::GlobNotFound())??
+                    .find(|item| matcher.is_match(item.path().display().to_string().replace("\\", "/")))
+                    .ok_or(TemplatesError::GlobNotFound())?
+                    .content()?
+                    .into_owned()
             ),
-            None => Err(TemplatesError::GlobNotFound()),
+            None => Err(TemplatesError::KeyNotFound()),
         }
     }
 
     pub fn icon_find(&self, entry_key: T, search: &str) -> Result<Vec<u8>, TemplatesError> {
         match self.icon_list.iter().find(|i| i.0 == entry_key) {
-            Some((_, entry)) => Ok(entry.find(search).ok_or(TemplatesError::GlobNotFound())?.to_vec()),
-            None => Err(TemplatesError::GlobNotFound()),
+            Some((_, entry)) => Ok(entry.find(search).ok_or(TemplatesError::IconNotFound())?.to_vec()),
+            None => Err(TemplatesError::KeyNotFound()),
         }
     }
 
     pub fn icon_par_find(&self, entry_key: T, search: &str) -> Result<Vec<u8>, TemplatesError> {
         match self.icon_list.iter().find(|i| i.0 == entry_key) {
-            Some((_, entry)) => Ok(entry.par_find(search).ok_or(TemplatesError::GlobNotFound())?.to_vec()),
-            None => Err(TemplatesError::GlobNotFound()),
+            Some((_, entry)) => Ok(entry.par_find(search).ok_or(TemplatesError::IconNotFound())?.to_vec()),
+            None => Err(TemplatesError::KeyNotFound()),
         }
     }
 
@@ -91,10 +92,8 @@ impl<T: PartialEq + Send + Sync> Templates<T> {
     where
         S: serde::Serialize,
     {
-        match self.find(entry_key, search)? {
-            Some(entry) => Ok(self.engine.render_template(&String::from_utf8(entry.to_vec())?, data)?),
-            None => Err(TemplatesError::KeyNotFound()),
-        }
+        let entry = self.find(entry_key, search)?;
+        Ok(self.engine.render_template(&String::from_utf8(entry)?, data)?)
     }
 
     pub fn render_to_write<S, W>(&self, entry_key: T, search: &str, data: &S, writer: W) -> Result<(), TemplatesError>
@@ -102,34 +101,26 @@ impl<T: PartialEq + Send + Sync> Templates<T> {
         S: serde::Serialize,
         W: std::io::Write,
     {
-        match self.find(entry_key, search)? {
-            Some(entry) => Ok(self.engine.render_template_to_write(&String::from_utf8(entry.to_vec())?, data, writer)?),
-            None => Err(TemplatesError::KeyNotFound()),
-        }
+        let entry = self.find(entry_key, search)?;
+        Ok(self.engine.render_template_to_write(&String::from_utf8(entry)?, data, writer)?)
     }
 
     pub fn render_with_context(&self, entry_key: T, search: &str, ctx: &Context) -> Result<String, TemplatesError> {
-        match self.find(entry_key, search)? {
-            Some(entry) => Ok(self.engine.render_template_with_context(&String::from_utf8(entry.to_vec())?, ctx)?),
-            None => Err(TemplatesError::KeyNotFound()),
-        }
+        let entry = self.find(entry_key, search)?;
+        Ok(self.engine.render_template_with_context(&String::from_utf8(entry)?, ctx)?)
     }
 
     pub fn render_with_context_to_write< W>(&self, entry_key: T, search: &str, ctx: &Context, writer: W) -> Result<(), TemplatesError>
     where
         W: std::io::Write,
     {
-        match self.find(entry_key, search)? {
-            Some(entry) => Ok(self.engine.render_template_with_context_to_write(&String::from_utf8(entry.to_vec())?, ctx, writer)?),
-            None => Err(TemplatesError::KeyNotFound()),
-        }
+        let entry = self.find(entry_key, search)?;
+        Ok(self.engine.render_template_with_context_to_write(&String::from_utf8(entry)?, ctx, writer)?)
     }
 
     pub fn register_template(&mut self, entry_key: T, search: &str, name: &str) -> Result<(), TemplatesError> {
-        match self.find(entry_key, search)? {
-            Some(entry) => Ok(self.engine.register_template_string(name, &String::from_utf8(entry.to_vec())?)?),
-            None => Err(TemplatesError::KeyNotFound()),
-        }
+        let entry = self.find(entry_key, search)?;
+        Ok(self.engine.register_template_string(name, &String::from_utf8(entry)?)?)
     }
 
     pub fn register_template_str(&mut self, name: &str, template: &str) -> Result<(), TemplatesError> {
@@ -152,6 +143,8 @@ pub enum TemplatesError {
     Fmt(#[from] std::fmt::Error),
     #[error(transparent)]
     FromUtf8Error(#[from] std::string::FromUtf8Error),
+    #[error(transparent)]
+    FsError(#[from] crate::FsError),
 
     #[error(transparent)]
     HandlebarsRenderError(#[from] handlebars::RenderError),
@@ -161,6 +154,8 @@ pub enum TemplatesError {
     #[error(transparent)]
     GlobsetError(#[from] globset::Error),
 
+    #[error("templates are not in the depot")]
+    NotInjected(),
     #[error("glob not found")]
     GlobNotFound(),
     #[error("key already exists")]

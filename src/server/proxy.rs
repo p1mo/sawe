@@ -52,7 +52,7 @@ impl ReverseProxy {
 
         let https_port = {
             let mut addr = self.0;
-            addr.set_port(433);
+            addr.set_port(443);
             addr
         };
 
@@ -61,7 +61,7 @@ impl ReverseProxy {
         let http_listener = TcpListener::new(http_port);
         let https_listener = TcpListener::new(https_port).rustls(config.clone());
 
-        let acceptor = QuinnListener::new(config.build_quinn_config().unwrap(), https_port).join(https_listener).join(http_listener).bind().await;
+        let acceptor = QuinnListener::new(config.build_quinn_config()?, https_port).join(https_listener).join(http_listener).bind().await;
         let service = Service::new(self.build()).hoop(ForceHttps::new().https_port(https_port.port()));
         let server = Server::new(acceptor);
         let handle = server.handle();

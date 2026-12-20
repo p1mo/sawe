@@ -1,4 +1,4 @@
-use crate::Directory;
+use crate::UFS;
 
 use std::sync::{Arc, RwLock};
 
@@ -71,14 +71,14 @@ impl<T: PartialEq + Send + Sync + 'static> Markdown<T> {
         self.regist.iter().enumerate().find(|(_, (k, _))| *k == key).map(|(i, _)| i)
     }
     
-    pub fn add(&mut self, key: T, bind: Directory) -> Result<(), MarkdownError> {
+    pub fn add(&mut self, key: T, bind: UFS) -> Result<(), MarkdownError> {
         if self.contains(&key) {
             return Err(MarkdownError::KeyAlreadyRegistred);
         }
         let mut reg = Vec::new();
         for entry in bind.iter() {
-            let data = entry.bytes()?.unwrap();
-            let path = entry.path.display().to_string().replace("\\", "/");
+            let data = entry.content()?;
+            let path = entry.path().display().to_string().replace("\\", "/");
             tracing::debug!("parsing md document [{}] size: {} bytes", &path, &data.len());
             reg.push((path, markdown_to_html(&String::from_utf8(data.to_vec())?, &self.options)));
         }
@@ -86,14 +86,14 @@ impl<T: PartialEq + Send + Sync + 'static> Markdown<T> {
         Ok(())
     }
     
-    pub fn add_with_plugins(&mut self, key: T, bind: Directory) -> Result<(), MarkdownError> {
+    pub fn add_with_plugins(&mut self, key: T, bind: UFS) -> Result<(), MarkdownError> {
         if self.contains(&key) {
             return Err(MarkdownError::KeyAlreadyRegistred);
         }
         let mut reg = Vec::new();
         for entry in bind.iter() {
-            let data = entry.bytes()?.unwrap();
-            let path = entry.path.display().to_string().replace("\\", "/");
+            let data = entry.content()?;
+            let path = entry.path().display().to_string().replace("\\", "/");
             tracing::debug!("parsing md document [{}] size: {} bytes", &path, &data.len());
             reg.push((path, markdown_to_html_with_plugins(&String::from_utf8(data.to_vec())?, &self.options, &self.plugins)));
         }
@@ -135,7 +135,7 @@ pub trait MarkdownDepot<T> {
 impl<T: PartialEq + Send + Sync + 'static> MarkdownDepot<T> for Depot {
 
     fn md_find(&self, entry_key: T, search: &str) -> Result<String, MarkdownError> {
-        let guard = self.get_typed::<Arc<RwLock<Markdown<T>>>>().unwrap().read().unwrap();
+        let guard = self.get_typed::<Arc<RwLock<Markdown<T>>>>().map_err(|_| MarkdownError::FailedToGetDepot)?.read().unwrap_or_else(|e| e.into_inner());
         let content = guard.get(entry_key, search)?.to_string();
         drop(guard);
         Ok(content)
@@ -145,7 +145,7 @@ impl<T: PartialEq + Send + Sync + 'static> MarkdownDepot<T> for Depot {
     where 
         S: serde::Serialize,
     {
-        let guard = self.get_typed::<Arc<RwLock<Markdown<T>>>>().unwrap().read().unwrap();
+        let guard = self.get_typed::<Arc<RwLock<Markdown<T>>>>().map_err(|_| MarkdownError::FailedToGetDepot)?.read().unwrap_or_else(|e| e.into_inner());
         let content = guard.engine.render_template(&guard.get(entry_key, search)?.to_string(), data)?;
         drop(guard);
         Ok(content)
@@ -165,6 +165,8 @@ pub enum MarkdownError {
     Io(#[from] std::io::Error),
     #[error(transparent)]
     FromUtf8Error(#[from] std::string::FromUtf8Error),
+    #[error(transparent)]
+    FsError(#[from] crate::FsError),
 
     #[error(transparent)]
     GlobsetError(#[from] globset::Error),
