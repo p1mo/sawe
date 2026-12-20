@@ -1,8 +1,8 @@
 mod tls;
 
-#[cfg(all(feature = "fsread", feature = "docs"))]
+#[cfg(feature = "docs")]
 mod docs;
-#[cfg(all(feature = "fsread", feature = "docs"))]
+#[cfg(feature = "docs")]
 pub use docs::*;
 
 #[cfg(feature = "proxy")]
@@ -31,10 +31,10 @@ pub struct WebServer {
     router: Router,
     catcher: Catcher,
 
-    #[cfg(all(feature = "fsread", feature = "docs"))]
+    #[cfg(feature = "docs")]
     oapi: Option<Router>,
 
-    #[cfg(all(feature = "fsread", feature = "docs"))]
+    #[cfg(feature = "docs")]
     oapi_docs: Option<DocsStore>,
 
     timeout: Option<Duration>,
@@ -62,15 +62,15 @@ impl WebServer {
             cert_path: cert_path.as_ref().to_path_buf(),
             keys_path: keys_path.as_ref().to_path_buf(),
 
-            #[cfg(all(feature = "fsread", feature = "docs"))]
+            #[cfg(feature = "docs")]
             oapi: None,
             
-            #[cfg(all(feature = "fsread", feature = "docs"))]
+            #[cfg(feature = "docs")]
             oapi_docs: None,
         })
     }
     
-    #[cfg(all(feature = "fsread", feature = "docs"))]
+    #[cfg(feature = "docs")]
     pub fn add_oapi(&mut self, title: &str, version: &str, path: &str, router: Router) {
 
         if self.oapi.is_none() {
@@ -93,10 +93,10 @@ impl WebServer {
         #[cfg(not(feature = "docs"))]
         let router = self.router;
 
-        #[cfg(all(feature = "fsread", feature = "docs"))]
+        #[cfg(feature = "docs")]
         let router = match self.oapi {
             Some(oapi) => {
-                let mut r = self.router.hoop(affix_state::inject(std::sync::Arc::new(std::sync::RwLock::new(self.oapi_docs.unwrap()))));
+                let mut r = self.router.hoop(crate::InjectExtension::new(std::sync::Arc::new(std::sync::RwLock::new(self.oapi_docs.unwrap()))));
                 r.routers_mut().push(oapi);
                 r
             },
@@ -109,7 +109,7 @@ impl WebServer {
 
         let config = tls::create_rustls_config(self.cert_path.as_path(), self.keys_path.as_path(), self.subject_alt_names.clone())?;
         let listener = TcpListener::new(self.addr).rustls(config.clone());
-        let acceptor = QuinnListener::new(config.build_quinn_config().unwrap(), self.addr).join(listener).bind().await;
+        let acceptor = QuinnListener::new(config.build_quinn_config()?, self.addr).join(listener).bind().await;
         let service = Service::new(router).hoop(ForceHttps::new().https_port(self.addr.port()));
         let server = Server::new(acceptor);
         let handle = server.handle();
@@ -168,7 +168,7 @@ pub enum ServerError {
     #[error(transparent)]
     TlsServerError(#[from] tls::TlsServerError),
     
-    #[cfg(all(feature = "fsread", feature = "docs"))]
+    #[cfg(feature = "docs")]
     #[error(transparent)]
     DocsError(#[from] docs::DocsError),
 }

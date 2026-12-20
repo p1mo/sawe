@@ -1,7 +1,24 @@
 mod json_ld;
-use json_ld::*;
+pub use json_ld::*;
 
 use std::sync::{Arc, RwLock};
+
+
+
+/// Escapes text for HTML element content and double-quoted attribute values.
+fn escape_html(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for character in value.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '"' => escaped.push_str("&quot;"),
+            _ => escaped.push(character),
+        }
+    }
+    escaped
+}
 
 
 
@@ -59,47 +76,47 @@ impl BaseEntity {
         let mut html = String::new();
 
         if let Some(ref value) = self.title {
-            html.push_str(format!(r#"<title>{}</title>"#, value).as_str());
+            html.push_str(format!(r#"<title>{}</title>"#, escape_html(value)).as_str());
         }
 
         if let Some(ref value) = self.description {
-            html.push_str(format!(r#"<meta name="description" content="{}">"#, value).as_str());
+            html.push_str(format!(r#"<meta name="description" content="{}">"#, escape_html(value)).as_str());
         }
 
         if let Some(ref value) = self.author {
-            html.push_str(format!(r#"<meta name="author" content="{}">"#, value).as_str());
+            html.push_str(format!(r#"<meta name="author" content="{}">"#, escape_html(value)).as_str());
         }
 
         if let Some(ref value) = self.robots {
-            html.push_str(format!(r#"<meta name="robots" content="{}">"#, value).as_str());
+            html.push_str(format!(r#"<meta name="robots" content="{}">"#, escape_html(value)).as_str());
         }
 
         if let Some(ref value) = self.googlebot {
-            html.push_str(format!(r#"<meta name="googlebot" content="{}">"#, value).as_str());
+            html.push_str(format!(r#"<meta name="googlebot" content="{}">"#, escape_html(value)).as_str());
         }
 
         if let Some(ref value) = self.application_name {
-            html.push_str(format!(r#"<meta name="application-name" content="{}">"#, value).as_str());
+            html.push_str(format!(r#"<meta name="application-name" content="{}">"#, escape_html(value)).as_str());
         }
 
         if let Some(ref value) = self.theme_color {
-            html.push_str(format!(r#"<meta name="theme-color" content="{}">"#, value).as_str());
+            html.push_str(format!(r#"<meta name="theme-color" content="{}">"#, escape_html(value)).as_str());
         }
 
         if let Some(ref value) = self.canonical {
-            html.push_str(format!(r#"<link rel="canonical" href="{}">"#, value).as_str());
+            html.push_str(format!(r#"<link rel="canonical" href="{}">"#, escape_html(value)).as_str());
         }
 
         if let Some((ref mime, ref value)) = self.icon {
-            html.push_str(format!(r#"<link rel="icon" type="{}" href="{}">"#, mime, value).as_str());
+            html.push_str(format!(r#"<link rel="icon" type="{}" href="{}">"#, escape_html(mime), escape_html(value)).as_str());
         }
 
         if let Some(ref value) = self.apple_touch_icon {
-            html.push_str(format!(r#"<link rel="apple-touch-icon" href="{}">"#, value).as_str());
+            html.push_str(format!(r#"<link rel="apple-touch-icon" href="{}">"#, escape_html(value)).as_str());
         }
 
         if let Some(ref value) = self.manifest {
-            html.push_str(format!(r#"<link rel="manifest" href="{}">"#, value).as_str());
+            html.push_str(format!(r#"<link rel="manifest" href="{}">"#, escape_html(value)).as_str());
         }
 
         html
@@ -162,14 +179,14 @@ impl Seo {
 
     pub fn bing_verification(&self) -> Option<String> {
         if let Some(ref token) = self.bing_token {
-            return Some(format!(r#"<meta name="msvalidate.01" content="{}">\n"#, token));
+            return Some(format!("<meta name=\"msvalidate.01\" content=\"{}\">\n", escape_html(token)));
         }
         None
     }
 
     pub fn google_verification(&self) -> Option<String> {
         if let Some(ref token) = self.google_token {
-            return Some(format!(r#"<meta name="google-site-verification" content="{}">\n"#, token));
+            return Some(format!("<meta name=\"google-site-verification\" content=\"{}\">\n", escape_html(token)));
         }
         None
     }
@@ -207,7 +224,7 @@ impl Seo {
     pub fn meta_to_html(&self) -> String {
         let mut html = String::new();
 
-        let meta = self.meta.write().unwrap();
+        let meta = self.meta.read().unwrap_or_else(|e| e.into_inner());
         html.push_str(&meta.to_html());
         drop(meta);
 
@@ -225,7 +242,7 @@ impl Seo {
     pub fn meta_to_html_with_jsonld(&self, jsonld: JsonLD) -> Result<String, SeoError> {
         let mut html = String::new();
 
-        let meta = self.meta.write().unwrap();
+        let meta = self.meta.read().unwrap_or_else(|e| e.into_inner());
         html.push_str(&meta.to_html());
         drop(meta);
 
@@ -285,18 +302,18 @@ impl OpenGraphEntity {
     pub fn to_html(&self) -> String {
         let mut html = String::new();
 
-        html.push_str(format!(r#"<meta property="og:type" content="{}">\n"#, self.kind).as_str());
-        html.push_str(format!(r#"<meta property="og:site_name" content="{}">\n"#, self.site_name).as_str());
-        html.push_str(format!(r#"<meta property="og:title" content="{}">\n"#, self.title).as_str());
-        html.push_str(format!(r#"<meta property="og:description" content="{}">\n"#, self.description).as_str());
-        html.push_str(format!(r#"<meta property="og:url" content="{}">\n"#, self.url).as_str());
-        html.push_str(format!(r#"<meta property="og:locale" content="{}">\n"#, self.locale).as_str());
+        html.push_str(format!("<meta property=\"og:type\" content=\"{}\">\n", escape_html(&self.kind)).as_str());
+        html.push_str(format!("<meta property=\"og:site_name\" content=\"{}\">\n", escape_html(&self.site_name)).as_str());
+        html.push_str(format!("<meta property=\"og:title\" content=\"{}\">\n", escape_html(&self.title)).as_str());
+        html.push_str(format!("<meta property=\"og:description\" content=\"{}\">\n", escape_html(&self.description)).as_str());
+        html.push_str(format!("<meta property=\"og:url\" content=\"{}\">\n", escape_html(&self.url)).as_str());
+        html.push_str(format!("<meta property=\"og:locale\" content=\"{}\">\n", escape_html(&self.locale)).as_str());
 
         if let Some(ref value) = self.image {
-            html.push_str(format!(r#"<meta property="og:image" content="{}">\n"#, value).as_str());
+            html.push_str(format!("<meta property=\"og:image\" content=\"{}\">\n", escape_html(value)).as_str());
         }
         if let Some(ref value) = self.image_alt {
-            html.push_str(format!(r#"<meta property="og:image:alt" content="{}">\n"#, value).as_str());
+            html.push_str(format!("<meta property=\"og:image:alt\" content=\"{}\">\n", escape_html(value)).as_str());
         }
 
         html
@@ -320,7 +337,7 @@ pub struct TwitterEntity {
 impl Default for TwitterEntity {
     fn default() -> Self {
         Self {
-            card: "website".to_string(),
+            card: "summary".to_string(),
             title: "example | Website".to_string(),
             description: "The Website of example com.".to_string(),
             image: None
@@ -332,12 +349,12 @@ impl TwitterEntity {
     pub fn to_html(&self) -> String {
         let mut html = String::new();
 
-        html.push_str(format!(r#"<meta property="twitter:card" content="{}">\n"#, self.card).as_str());
-        html.push_str(format!(r#"<meta property="twitter:title" content="{}">\n"#, self.title).as_str());
-        html.push_str(format!(r#"<meta property="twitter:description" content="{}">\n"#, self.description).as_str());
+        html.push_str(format!("<meta property=\"twitter:card\" content=\"{}\">\n", escape_html(&self.card)).as_str());
+        html.push_str(format!("<meta property=\"twitter:title\" content=\"{}\">\n", escape_html(&self.title)).as_str());
+        html.push_str(format!("<meta property=\"twitter:description\" content=\"{}\">\n", escape_html(&self.description)).as_str());
 
         if let Some(ref value) = self.image {
-            html.push_str(format!(r#"<meta property="twitter:image" content="{}">\n"#, value).as_str());
+            html.push_str(format!("<meta property=\"twitter:image\" content=\"{}\">\n", escape_html(value)).as_str());
         }
 
         html

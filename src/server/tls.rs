@@ -34,7 +34,7 @@ pub fn generate_or_load_self_signed(
                 .iter()
                 .map(|i| i.to_string())
                 .collect::<Vec<String>>()
-        ).unwrap();
+        )?;
         std::fs::write(&k_path, signing_key.serialize_pem())?;
         std::fs::write(&c_path, cert.pem())?;
     }
@@ -65,6 +65,8 @@ pub fn create_rustls_config(
 pub enum TlsServerError {
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Rcgen(#[from] rcgen::Error),
     #[error(transparent)]
     Fmt(#[from] std::fmt::Error),
     #[error(transparent)]

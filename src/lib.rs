@@ -5,6 +5,11 @@ pub use server::*;
 
 
 
+pub mod inject;
+pub use inject::*;
+
+
+
 #[cfg(any(feature = "db", feature = "db-pg", feature = "db-sqlite"))]
 pub mod database;
 #[cfg(any(feature = "db", feature = "db-pg", feature = "db-sqlite"))]
@@ -85,7 +90,14 @@ pub enum Error {
     #[error(transparent)]
     ProxyError(#[from] ProxyError),
     
-    #[cfg(feature = "db")]
+    #[error(transparent)]
+    InjectError(#[from] InjectError),
+
+    #[cfg(feature = "fsread")]
+    #[error(transparent)]
+    FsError(#[from] FsError),
+
+    #[cfg(any(feature = "db", feature = "db-pg", feature = "db-sqlite"))]
     #[error(transparent)]
     DatabaseError(#[from] DatabaseError),
 

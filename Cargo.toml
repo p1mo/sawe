@@ -1,6 +1,6 @@
 [package]
 name = "sawe"
-version = "0.1.15"
+version = "0.1.16"
 edition = "2021"
 description = "wrapper for salvo with sqlx, handlebars, markdown, uiicons & SEO rendering"
 license = "MIT OR Apache-2.0"
@@ -22,6 +22,32 @@ features = [
   "docs",
   "fsread",
   "fsread-par",
+  "fsread-mmap",
+  "fsread-lz4",
+  "fsread-zstd",
+  "fsread-brotli",
+  "fsread-deflate",
+  "fsread-archives",
+  "fsread-archive-zip",
+  "fsread-archive-tar",
+  "fsread-archive-7z",
+  "fsread-archive-tar-bz2",
+  "fsread-archive-tar-zst",
+  "fsread-archive-cpio",
+  "fsread-archive-iso",
+  "fsread-archive-xar",
+  "fsread-archive-udf",
+  "fsread-archive-rar",
+  "fsread-async",
+  "fsread-tokio",
+  "fsread-remote",
+  "fsread-remote-http",
+  "fsread-remote-sftp",
+  "fsread-remote-ftp",
+  "fsread-remote-webdav",
+  "fsread-remote-s3",
+  "fsread-remote-gcs",
+  "fsread-remote-azure",
   "md",
   "seo",
   "seo-google",
@@ -30,6 +56,7 @@ features = [
   "templates",
   "templates-build",
 ]
+rustdoc-args = ["--cfg", "docsrs"]
 
 [workspace]
 members = ["macros"]
@@ -45,12 +72,42 @@ db-pg = ["dep:sqlx", "sqlx/runtime-tokio", "sqlx/postgres", "db-types"]
 db-sqlite = ["dep:sqlx", "sqlx/runtime-tokio", "sqlx/sqlite", "db-types"]
 db-types = ["sqlx?/json", "sqlx?/uuid", "sqlx?/ipnet", "sqlx?/time"]
 
-docs = [ "dep:globset", "dep:handlebars", "salvo/oapi" ]
+docs = [ "fsread", "dep:globset", "dep:handlebars", "salvo/oapi" ]
 
-fsread = []
-fsread-par = [ "fsread", "dep:rayon" ]
+fsread = ["dep:ufs"]
+fsread-par = [ "fsread", "ufs/parallel" ]
+fsread-mmap = [ "fsread", "ufs/mmap" ]
 
-md = [ "dep:comrak", "dep:globset" ]
+fsread-lz4 = [ "fsread", "ufs/compression-lz4" ]
+fsread-zstd = [ "fsread", "ufs/compression-zstd" ]
+fsread-brotli = [ "fsread", "ufs/compression-brotli" ]
+fsread-deflate = [ "fsread", "ufs/compression-deflate" ]
+
+fsread-archives = [ "fsread-archive-zip", "fsread-archive-tar", "fsread-archive-7z" ]
+fsread-archive-zip = [ "fsread", "ufs/archive-zip" ]
+fsread-archive-tar = [ "fsread", "ufs/archive-tar" ]
+fsread-archive-7z = [ "fsread", "ufs/archive-7z" ]
+fsread-archive-tar-bz2 = [ "fsread", "ufs/archive-tar-bz2" ]
+fsread-archive-tar-zst = [ "fsread", "ufs/archive-tar-zst" ]
+fsread-archive-cpio = [ "fsread", "ufs/archive-cpio" ]
+fsread-archive-iso = [ "fsread", "ufs/archive-iso" ]
+fsread-archive-xar = [ "fsread", "ufs/archive-xar" ]
+fsread-archive-udf = [ "fsread", "ufs/archive-udf" ]
+fsread-archive-rar = [ "fsread", "ufs/archive-rar" ]
+
+fsread-async = [ "fsread", "ufs/async" ]
+fsread-tokio = [ "fsread", "ufs/tokio" ]
+
+fsread-remote = [ "fsread", "ufs/remote" ]
+fsread-remote-http = [ "fsread-remote", "ufs/remote-http" ]
+fsread-remote-sftp = [ "fsread-remote", "ufs/remote-sftp" ]
+fsread-remote-ftp = [ "fsread-remote", "ufs/remote-ftp" ]
+fsread-remote-webdav = [ "fsread-remote", "ufs/remote-webdav" ]
+fsread-remote-s3 = [ "fsread-remote", "ufs/remote-s3" ]
+fsread-remote-gcs = [ "fsread-remote", "ufs/remote-gcs" ]
+fsread-remote-azure = [ "fsread-remote", "ufs/remote-azure" ]
+
+md = [ "fsread", "dep:comrak", "dep:globset", "dep:handlebars" ]
 
 seo = []
 seo-google = []
@@ -59,7 +116,7 @@ sitemap = [ "dep:url", "dep:inventory" ]
 
 proxy = [ "salvo/proxy" ]
 
-templates = [ "dep:handlebars", "dep:globset", "dep:uiicons" ]
+templates = [ "fsread", "dep:handlebars", "dep:globset", "dep:uiicons" ]
 templates-build = [ "dep:uiicons", "uiicons/build" ]
 
 [dependencies]
@@ -69,10 +126,6 @@ thiserror = "2.0.21"
 schemars = "1.2.2"
 serde_json = "1.0.157"
 serde = { version = "1.0.230", features = ["derive"] }
-
-lz4_flex = { version = "0.14.2" }
-zstd = { version = "0.14.5" }
-brotli = { version = "9.1.6" }
 
 tokio = { version = "1.54.2", features = ["macros", "rt-multi-thread", "signal", "time"] }
 
@@ -84,11 +137,11 @@ salvo = { version = "1.3.0", features = [ "affix-state", "trailing-slash", "forc
 url = { version = "2.5", optional = true }
 inventory = { version = "0.3.27", optional = true }
 comrak = { version = "1.4.0", optional = true }
-rayon = { version = "1.12.0", optional = true }
+ufs = { version = "0.2.0", default-features = false, features = ["compression-ulz1"], optional = true }
 handlebars = { version = "6.4.4", optional = true }
 uiicons = { version = "0.1.8", optional = true }
 globset = { version = "0.4.22", optional = true, features = ["serde1"] }
 sqlx = { version = "0.9.1", default-features = false, optional = true }
 
 # Internal
-sawe_macros = { version = "0.1.3", path = "macros" }
+sawe_macros = { version = "0.1.4", path = "macros" }

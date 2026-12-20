@@ -280,7 +280,7 @@ where
 /// let pool = depot.database("main").await?;
 /// ```
 ///
-/// does not open a connection. It returns the pool already registered
+/// This does not open a connection. It returns the pool already registered
 /// under that key.
 pub trait DatabaseDepotExt {
     /// Registry inserted by [`InjectDatabase`], or [`DatabaseError::NotInjected`].
