@@ -1,3 +1,39 @@
+//! Wrapper for [salvo](https://salvo.rs) with sqlx, handlebars, markdown, uiicons & SEO rendering.
+//!
+//! Nothing is on by default (`default = []`). Turn on what you use.
+//!
+//! | Feature | Enables |
+//! | --- | --- |
+//! | `db` | [`database`]: `sqlx::AnyPool` with Postgres and SQLite drivers |
+//! | `db-pg` | [`database`]: `sqlx::PgPool` (wins over `db-sqlite`) |
+//! | `db-sqlite` | [`database`]: `sqlx::SqlitePool` |
+//! | `db-types` | sqlx `json`, `uuid`, `ipnet`, `time` (on with every `db*`) |
+//! | `docs` | OpenAPI docs via `WebServer::add_oapi`, `DocsStore`; implies `fsread` |
+//! | `md` | [`markdown`]; implies `fsread` |
+//! | `templates` | [`templates`] with Handlebars and icons; implies `fsread` |
+//! | `templates-build` | [`build`] generates the `uiicons` embed |
+//! | `seo` | [`seo`] meta tags and JSON-LD from one base (`SiteMeta`) |
+//! | `seo-google` | Google JSON-LD types, use with `seo` |
+//! | `sitemap` | [`sitemap`] and `#[sitemap]`; with `seo` also `router.seo(site)` |
+//! | `proxy` | `ReverseProxy` |
+//! | `acme` | `Acme`: automatic Let's Encrypt certificates for `WebServer`, `ReverseProxy` and any router |
+//! | `all` | every module above with `db` |
+//! | `all-pg` | every module above with `db-pg` |
+//!
+//! File access ([`fsread`], built on [`ufs`](https://github.com/p1mo/ufs)):
+//!
+//! | Feature | Enables in `ufs` |
+//! | --- | --- |
+//! | `fsread` | `bind_dir!`, `UFS`, `Statics`, ULZ1 compression |
+//! | `fsread-par` | `parallel` (Rayon) |
+//! | `fsread-mmap` | `mmap` |
+//! | `fsread-lz4`, `fsread-zstd`, `fsread-brotli`, `fsread-deflate` | `compression-*` |
+//! | `fsread-archives` | `fsread-archive-zip` + `-tar` + `-7z` |
+//! | `fsread-archive-zip`, `-tar`, `-7z`, `-tar-bz2`, `-tar-zst`, `-cpio`, `-iso`, `-xar`, `-udf`, `-rar` | `archive-*` |
+//! | `fsread-async`, `fsread-tokio` | `async`, `tokio` |
+//! | `fsread-remote` | `remote` (OpenDAL, in-memory service only; implies Tokio) |
+//! | `fsread-remote-http`, `-sftp`, `-ftp`, `-webdav`, `-s3`, `-gcs`, `-azure` | `remote-*` |
+
 pub extern crate salvo;
 
 pub mod server;
@@ -92,6 +128,10 @@ pub enum Error {
     
     #[error(transparent)]
     InjectError(#[from] InjectError),
+
+    #[cfg(feature = "acme")]
+    #[error(transparent)]
+    AcmeError(#[from] AcmeError),
 
     #[cfg(feature = "fsread")]
     #[error(transparent)]

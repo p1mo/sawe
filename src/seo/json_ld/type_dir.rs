@@ -297,6 +297,7 @@ pub enum Health {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
 pub enum TypeDirectory {
     General(General),
     Websites(Websites),
@@ -323,8 +324,6 @@ pub enum TypeDirectory {
     RealEstate(RealEstate),
     Data(Data),
     Health(Health),
-
-    Custom(String),
 
     #[cfg(feature = "seo-google")]
     GoogleArticle(super::GoogleArticle),
@@ -366,6 +365,9 @@ pub enum TypeDirectory {
     GoogleVacation(super::GoogleVacation),
     #[cfg(feature = "seo-google")]
     GoogleVideo(super::GoogleVideo),
+
+    /// Any other type name. Keep it last: untagged enums are read in order.
+    Custom(String),
 }
 
 impl Default for TypeDirectory {

@@ -92,7 +92,7 @@ fn collect(
     if is_get && !opaque && is_static_path(&path) {
         if let Some(goal) = router.goal.as_ref() {
             let meta = registry.by_type(goal.type_id());
-            if !meta.is_some_and(|record| record.exclude) {
+            if !meta.is_some_and(|record| record.exclude || record.noindex) {
                 let route = route_from_meta(normalize_path(&path), meta);
                 output.entry(route.path.clone()).or_insert(route);
             }
@@ -152,4 +152,38 @@ pub(crate) fn is_static_path(path: &str) -> bool {
     !path
         .chars()
         .any(|character| matches!(character, '{' | '}' | '*'))
+}
+
+/// Every `GET` route pattern of `router` with its `#[sitemap]` record, parameter routes too.
+#[cfg(feature = "seo")]
+pub(crate) fn page_records(router: &Router) -> Vec<(String, Option<&'static SitemapRecord>)> {
+    fn walk(
+        router: &Router,
+        parent_path: &str,
+        parent_is_get: bool,
+        registry: &Registry,
+        output: &mut Vec<(String, Option<&'static SitemapRecord>)>,
+    ) {
+        let mut path = parent_path.to_owned();
+        let mut is_get = parent_is_get;
+        for filter in router.filters() {
+            match filter.info() {
+                FilterInfo::Path(segment) => path = join_paths(&path, &segment),
+                FilterInfo::Method(method) => is_get = is_get && method == Method::GET,
+                _ => {}
+            }
+        }
+        if is_get {
+            if let Some(goal) = router.goal.as_ref() {
+                output.push((path.clone(), registry.by_type(goal.type_id())));
+            }
+        }
+        for child in router.routers() {
+            walk(child, &path, is_get, registry, output);
+        }
+    }
+
+    let mut output = Vec::new();
+    walk(router, "", true, &Registry::load(), &mut output);
+    output
 }

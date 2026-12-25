@@ -43,6 +43,8 @@ mod record;
 mod sitemaps;
 mod xml;
 
+#[cfg(feature = "seo")]
+pub(crate) use discover::page_records;
 pub use error::SitemapError;
 pub use freq::{is_w3c_datetime, ChangeFreq, Priority};
 pub use sitemaps::{RouterSitemap, Sitemap, SitemapUrl};
@@ -66,6 +68,9 @@ pub use record::SitemapRecord;
 /// - `priority` — a number from `0.0` to `1.0`.
 /// - `lastmod` — `YYYY-MM-DD` or a W3C datetime.
 /// - `exclude` — leave this handler out of the sitemap.
+/// - `title`, `image`, `schema` — page title, share image and Schema.org type for
+///   the automatic meta tags (features `seo` + `sitemap`).
+/// - `noindex` — `robots: noindex` and not in the sitemap.
 ///
 /// Parameter paths such as `/writers/{id}` are not emitted. Call
 /// [`Sitemap::add_named`] with concrete URLs for those handlers.

@@ -12,6 +12,10 @@ pub struct Args {
     priority: Option<Lit>,
     lastmod: Option<String>,
     exclude: bool,
+    title: Option<String>,
+    image: Option<String>,
+    schema: Option<String>,
+    noindex: bool,
 }
 
 pub fn expand(args: Args, input: TokenStream2) -> syn::Result<TokenStream2> {
@@ -95,6 +99,22 @@ fn registration(args: &Args, type_name: &Ident, docs: Option<String>) -> syn::Re
         None => quote! { ::core::option::Option::None },
     };
     let exclude = args.exclude;
+    let noindex = args.noindex;
+    let optional = |value: &Option<String>| match value {
+        Some(value) => {
+            let literal = syn::LitStr::new(value, type_name.span());
+            quote! { ::core::option::Option::Some(#literal) }
+        }
+        None => quote! { ::core::option::Option::None },
+    };
+    let title = optional(&args.title);
+    let image = optional(&args.image);
+    let schema = optional(&args.schema);
+    let page = if args.title.is_some() || args.image.is_some() || args.schema.is_some() || noindex {
+        quote! { .with_page(#title, #image, #schema, #noindex) }
+    } else {
+        quote! {}
+    };
     let name = syn::LitStr::new(&name, type_name.span());
     Ok(quote! {
         const _: () = {
@@ -117,6 +137,7 @@ fn registration(args: &Args, type_name: &Ident, docs: Option<String>) -> syn::Re
                     #lastmod,
                     #exclude,
                 )
+                #page
             }
         };
     })
@@ -144,6 +165,10 @@ fn empty_args() -> Args {
         priority: None,
         lastmod: None,
         exclude: false,
+        title: None,
+        image: None,
+        schema: None,
+        noindex: false,
     }
 }
 
@@ -157,6 +182,16 @@ fn apply_meta(args: &mut Args, meta: Meta) -> syn::Result<()> {
                 ));
             }
             args.exclude = true;
+            Ok(())
+        }
+        Meta::Path(path) if path.is_ident("noindex") => {
+            if args.noindex {
+                return Err(syn::Error::new(
+                    path.span(),
+                    "duplicate sitemap field `noindex`",
+                ));
+            }
+            args.noindex = true;
             Ok(())
         }
         Meta::NameValue(name_value) => {
@@ -215,6 +250,21 @@ fn apply_meta(args: &mut Args, meta: Meta) -> syn::Result<()> {
                     }
                     set_string(&mut args.lastmod, name_value.path.span(), "lastmod", value)?;
                 }
+                "title" => {
+                    let value = string_literal(&name_value.value, "title")?;
+                    set_string(&mut args.title, name_value.path.span(), "title", value)?;
+                }
+                "image" => {
+                    let value = string_literal(&name_value.value, "image")?;
+                    set_string(&mut args.image, name_value.path.span(), "image", value)?;
+                }
+                "schema" => {
+                    let value = string_literal(&name_value.value, "schema")?;
+                    set_string(&mut args.schema, name_value.path.span(), "schema", value)?;
+                }
+                "noindex" => {
+                    args.noindex = bool_literal(&name_value.value)?;
+                }
                 "exclude" => {
                     let value = bool_literal(&name_value.value)?;
                     if args.exclude && value {
@@ -229,7 +279,7 @@ fn apply_meta(args: &mut Args, meta: Meta) -> syn::Result<()> {
                     return Err(syn::Error::new(
                         name_value.path.span(),
                         format!(
-                            "unknown sitemap field `{other}`; expected name, description, changefreq, priority, lastmod, or exclude"
+                            "unknown sitemap field `{other}`; expected name, description, changefreq, priority, lastmod, exclude, title, image, schema, or noindex"
                         ),
                     ));
                 }

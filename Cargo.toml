@@ -53,6 +53,7 @@ features = [
   "seo-google",
   "sitemap",
   "proxy",
+  "acme",
   "templates",
   "templates-build",
 ]
@@ -64,8 +65,8 @@ members = ["macros"]
 [features]
 default = []
 
-all = [ "db", "docs", "fsread-par", "md", "templates", "templates-build", "seo", "seo-google", "sitemap", "proxy" ]
-all-pg = [ "db-pg", "docs", "fsread-par", "md", "templates", "templates-build", "seo", "seo-google", "sitemap", "proxy" ]
+all = [ "db", "docs", "fsread-par", "md", "templates", "templates-build", "seo", "seo-google", "sitemap", "proxy", "acme" ]
+all-pg = [ "db-pg", "docs", "fsread-par", "md", "templates", "templates-build", "seo", "seo-google", "sitemap", "proxy", "acme" ]
 
 db = ["dep:sqlx", "sqlx/runtime-tokio", "sqlx/any", "sqlx/postgres", "sqlx/sqlite", "db-types"]
 db-pg = ["dep:sqlx", "sqlx/runtime-tokio", "sqlx/postgres", "db-types"]
@@ -112,9 +113,11 @@ md = [ "fsread", "dep:comrak", "dep:globset", "dep:handlebars" ]
 seo = []
 seo-google = []
 
-sitemap = [ "dep:url", "dep:inventory" ]
+sitemap = [ "dep:url", "dep:inventory", "salvo/matched-path" ]
 
 proxy = [ "salvo/proxy" ]
+
+acme = [ "salvo/acme" ]
 
 templates = [ "fsread", "dep:handlebars", "dep:globset", "dep:uiicons" ]
 templates-build = [ "dep:uiicons", "uiicons/build" ]
@@ -144,4 +147,4 @@ globset = { version = "0.4.22", optional = true, features = ["serde1"] }
 sqlx = { version = "0.9.1", default-features = false, optional = true }
 
 # Internal
-sawe_macros = { version = "0.1.4", path = "macros" }
+sawe_macros = { version = "0.1.5", path = "macros" }

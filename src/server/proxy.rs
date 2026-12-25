@@ -100,7 +100,14 @@ impl ReverseProxy {
         router
     }
 
+    /// #### the domains that were added with [`add_proxy`](Self::add_proxy)
+    pub fn domains(&self) -> impl Iterator<Item = &str> {
+        self.1.iter().map(|(domain, _)| domain.as_str())
+    }
+
     /// #### run proxy with http (80) and https [2/3] (443)
+    /// 
+    /// http requests for the proxied domains are redirected to https.
     pub async fn run(
         &self,
         timeout: Option<std::time::Duration>,
@@ -119,7 +126,7 @@ impl ReverseProxy {
         let https_listener = TcpListener::new(https_port).rustls(config.clone());
 
         let acceptor = QuinnListener::new(config.build_quinn_config()?, https_port).join(https_listener).join(http_listener).bind().await;
-        let service = Service::new(self.build()).hoop(ForceHttps::new().https_port(https_port.port()));
+        let service = Service::new(self.build()).hoop(super::redirect::HttpsRedirect::new(self.domains(), https_port.port()));
         let server = Server::new(acceptor);
         let handle = server.handle();
 
@@ -151,6 +158,40 @@ impl ReverseProxy {
         Ok(server.serve(service).await)
     }
 
+
+    /// #### run proxy with certificates from Let's Encrypt, http (80) and https [2/3] (443)
+    /// 
+    /// The certificates are created for every domain from [`add_proxy`](Self::add_proxy)
+    /// plus the domains already in `acme`, and renewed by themselves. Port 80 answers the
+    /// challenge and redirects everything else to https, so no certificate files are needed.
+    /// 
+    /// ```ignore
+    /// let mut proxy = ReverseProxy::new("0.0.0.0");
+    /// proxy.add_proxy("example.dev", "http://127.0.0.1:2222");
+    /// 
+    /// let mut acme = Acme::new();
+    /// acme.contact("admin@example.dev").cache_path("tls/acme");
+    /// 
+    /// proxy.run_acme(&acme, None).await?;
+    /// ```
+    #[cfg(feature = "acme")]
+    pub async fn run_acme(
+        &self,
+        acme: &super::Acme,
+        timeout: Option<std::time::Duration>,
+    ) -> Result<(), ProxyError> {
+
+        let mut acme = acme.clone();
+        for domain in self.domains() {
+            acme.domain(domain);
+        }
+
+        let https_port = std::net::SocketAddr::new(self.listen_ip()?, 443);
+
+        Ok(acme.serve(https_port, self.build(), None, timeout).await?)
+
+    }
+
 }
 
 
@@ -176,4 +217,8 @@ pub enum ProxyError {
     
     #[error(transparent)]
     TlsServerError(#[from] super::tls::TlsServerError),
+
+    #[cfg(feature = "acme")]
+    #[error(transparent)]
+    AcmeError(#[from] super::acme::AcmeError),
 }
