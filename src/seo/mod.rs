@@ -1,6 +1,14 @@
 mod json_ld;
 pub use json_ld::*;
 
+mod site;
+pub use site::*;
+
+#[cfg(feature = "sitemap")]
+mod route;
+#[cfg(feature = "sitemap")]
+pub use route::*;
+
 use std::sync::{Arc, RwLock};
 
 
@@ -239,6 +247,12 @@ impl Seo {
         html
     }
 
+    /// The graph from [`set_json_grapth`](Self::set_json_grapth) and
+    /// [`push_json_grapth`](Self::push_json_grapth) as a JSON-LD script tag.
+    pub fn json_to_html(&self) -> Result<String, SeoError> {
+        self.json.read().unwrap_or_else(|e| e.into_inner()).to_string(true)
+    }
+
     pub fn meta_to_html_with_jsonld(&self, jsonld: JsonLD) -> Result<String, SeoError> {
         let mut html = String::new();
 
@@ -349,12 +363,12 @@ impl TwitterEntity {
     pub fn to_html(&self) -> String {
         let mut html = String::new();
 
-        html.push_str(format!("<meta property=\"twitter:card\" content=\"{}\">\n", escape_html(&self.card)).as_str());
-        html.push_str(format!("<meta property=\"twitter:title\" content=\"{}\">\n", escape_html(&self.title)).as_str());
-        html.push_str(format!("<meta property=\"twitter:description\" content=\"{}\">\n", escape_html(&self.description)).as_str());
+        html.push_str(format!("<meta name=\"twitter:card\" content=\"{}\">\n", escape_html(&self.card)).as_str());
+        html.push_str(format!("<meta name=\"twitter:title\" content=\"{}\">\n", escape_html(&self.title)).as_str());
+        html.push_str(format!("<meta name=\"twitter:description\" content=\"{}\">\n", escape_html(&self.description)).as_str());
 
         if let Some(ref value) = self.image {
-            html.push_str(format!("<meta property=\"twitter:image\" content=\"{}\">\n", escape_html(value)).as_str());
+            html.push_str(format!("<meta name=\"twitter:image\" content=\"{}\">\n", escape_html(value)).as_str());
         }
 
         html

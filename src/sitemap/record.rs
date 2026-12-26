@@ -22,6 +22,14 @@ pub struct SitemapRecord {
     pub lastmod: Option<&'static str>,
     /// When set, discovery skips this handler.
     pub exclude: bool,
+    /// Page title for the meta tags.
+    pub title: Option<&'static str>,
+    /// Share image for the meta tags.
+    pub image: Option<&'static str>,
+    /// Schema.org type of the page.
+    pub schema: Option<&'static str>,
+    /// Keep the page out of search results and the sitemap.
+    pub noindex: bool,
 }
 
 impl SitemapRecord {
@@ -47,7 +55,28 @@ impl SitemapRecord {
             priority,
             lastmod,
             exclude,
+            title: None,
+            image: None,
+            schema: None,
+            noindex: false,
         }
+    }
+
+    /// Fields that only the meta tags use.
+    #[doc(hidden)]
+    #[must_use]
+    pub const fn with_page(
+        mut self,
+        title: Option<&'static str>,
+        image: Option<&'static str>,
+        schema: Option<&'static str>,
+        noindex: bool,
+    ) -> Self {
+        self.title = title;
+        self.image = image;
+        self.schema = schema;
+        self.noindex = noindex;
+        self
     }
 }
 

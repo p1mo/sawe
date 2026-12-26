@@ -5,10 +5,18 @@ mod docs;
 #[cfg(feature = "docs")]
 pub use docs::*;
 
+#[cfg(any(feature = "proxy", feature = "acme"))]
+mod redirect;
+
 #[cfg(feature = "proxy")]
 mod proxy;
 #[cfg(feature = "proxy")]
 pub use proxy::*;
+
+#[cfg(feature = "acme")]
+mod acme;
+#[cfg(feature = "acme")]
+pub use acme::*;
 
 
 
@@ -36,6 +44,9 @@ pub struct WebServer {
 
     #[cfg(feature = "docs")]
     oapi_docs: Option<DocsStore>,
+
+    #[cfg(feature = "acme")]
+    acme: Option<Acme>,
 
     timeout: Option<Duration>,
     addr: SocketAddr,
@@ -67,7 +78,20 @@ impl WebServer {
             
             #[cfg(feature = "docs")]
             oapi_docs: None,
+
+            #[cfg(feature = "acme")]
+            acme: None,
         })
+    }
+
+    /// #### get the certificates automatically (Let's Encrypt)
+    /// 
+    /// The server then ignores `cert_path`, `keys_path` and `subject_alt_names`,
+    /// listens on `addr` for https and on port 80 of the same ip for the redirect.
+    /// See [`Acme`].
+    #[cfg(feature = "acme")]
+    pub fn acme(&mut self, acme: Acme) {
+        self.acme = Some(acme);
     }
     
     #[cfg(feature = "docs")]
@@ -106,6 +130,11 @@ impl WebServer {
         };
 
 
+
+        #[cfg(feature = "acme")]
+        if let Some(acme) = self.acme {
+            return Ok(acme.serve(self.addr, router, Some(self.catcher), self.timeout).await?);
+        }
 
         let config = tls::create_rustls_config(self.cert_path.as_path(), self.keys_path.as_path(), self.subject_alt_names.clone())?;
         let listener = TcpListener::new(self.addr).rustls(config.clone());
@@ -171,4 +200,8 @@ pub enum ServerError {
     #[cfg(feature = "docs")]
     #[error(transparent)]
     DocsError(#[from] docs::DocsError),
+
+    #[cfg(feature = "acme")]
+    #[error(transparent)]
+    AcmeError(#[from] acme::AcmeError),
 }

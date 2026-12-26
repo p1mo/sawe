@@ -15,459 +15,648 @@
 
 ## Overview
 
-`sawe` is a Rust crate built around the [Salvo](https://salvo.rs) web framework. It provides a small server wrapper for TCP and QUIC listeners, plus optional modules for template and asset handling, UI icons, SEO metadata, Schema.org JSON-LD, and OpenAPI documentation.
+`sawe` wraps the [Salvo](https://salvo.rs) web framework: one server type for HTTP/1, HTTP/2 and HTTP/3, plus feature-gated modules for files, templates, Markdown, databases, SEO, sitemaps, OpenAPI docs, reverse proxying and automatic certificates.
 
-The crate is feature-gated: the server is available with the default configuration, while templates, documentation, and SEO can be enabled independently.
+## Contents
 
-## Note
-
-`sawe` is currently synchronous and will be transitioned to asynchronous processing.
-
-## Features
-
-- **Modern web serving** — serve TCP traffic (HTTP/1 and HTTP/2) and QUIC traffic (HTTP/3) on the configured address.
-- **TLS setup** — load PEM certificate/key files or generate a local self-signed certificate when neither exists.
-- **Graceful shutdown** — react to Ctrl+C and termination signals, with an optional graceful-shutdown timeout.
-- **Database pools (SQLx)** — keep keyed connection pools for PostgreSQL and/or SQLite and retrieve them from Salvo's request `Depot`.
-- **Handlebars templates** — find and render templates from filesystem-backed or embedded.
-- **Markdown rendering** — pre-render and find rendered markdown from filesystem-backed or embedded.
-- **UIICONS** — access embedded icons and perform exact or partial icon lookups.
-- **SEO metadata** — generate standard HTML metadata, Open Graph tags, Twitter cards, and site-verification tags.
-- **Schema.org JSON-LD** — build graph entities from a typed directory of Schema.org types and properties.
-- **OpenAPI documentation** — attach OpenAPI routers to the server and render documentation using an embedded Handlebars layout.
-- **Salvo and Tokio re-exports** — use the same framework/runtime versions selected by the crate.
+- [Installation](#installation)
+- [Feature flags](#feature-flags)
+- [Server](#server)
+- [Injecting values](#injecting-values)
+- [Reverse proxy](#reverse-proxy)
+- [Automatic certificates (ACME)](#automatic-certificates-acme)
+- [Files (`fsread`)](#files-fsread)
+- [Templates and icons](#templates-and-icons)
+- [Markdown](#markdown)
+- [Database](#database)
+- [SEO and JSON-LD](#seo-and-json-ld)
+- [Sitemap](#sitemap)
+- [OpenAPI docs](#openapi-docs)
+- [Build script](#build-script)
+- [Errors](#errors)
+- [Development](#development)
+- [License](#license)
 
 ## Installation
-
-Add `sawe` from [crates.io](https://crates.io/crates/sawe):
 
 ```toml
 [dependencies]
 sawe = "0.1"
+salvo = "1.3"   # needed by #[handler] and #[endpoint]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-To enable the complete feature set, use the `all` feature:
+Nothing is enabled by default. Add the features you use:
 
 ```toml
-[dependencies]
-sawe = { version = "0.1", features = ["all"] }
+sawe = { version = "0.1", features = ["templates", "md", "proxy", "acme"] }
 ```
 
 ## Feature flags
 
-The default feature set is empty (`default = []`). Enable only the modules your application needs.
+### Modules
 
-| Feature | API / functionality |
+| Feature | Public API | Also enables |
+| --- | --- | --- |
+| *(none)* | `WebServer`, `ServerError`, `InjectExtension`, `InjectDepotExt`, `RouterInjectExt`, `InjectError`, `Error`, `build`, `salvo`, `tokio` | |
+| `db` | `sawe::database` on `sqlx::AnyPool` (Postgres and SQLite) | `db-types` |
+| `db-pg` | `sawe::database` on `sqlx::PgPool`, wins over `db-sqlite` | `db-types` |
+| `db-sqlite` | `sawe::database` on `sqlx::SqlitePool` | `db-types` |
+| `db-types` | sqlx `json`, `uuid`, `ipnet`, `time` | |
+| `fsread` | `sawe::fsread`: `bind_dir!`, `UFS`, `Statics` | |
+| `templates` | `sawe::templates`: `Templates`, `TemplatesDepotExt`, icons, `handlebars` | `fsread` |
+| `templates-build` | `sawe::build()` generates the icon embed | |
+| `md` | `sawe::markdown`: `Markdown`, `MarkdownDepot` | `fsread` |
+| `docs` | `WebServer::add_oapi`, `DocsStore`, `DocsDepotExt` | `fsread` |
+| `seo` | `sawe::seo`: `SiteMeta`, `PageMeta`, `Seo`, meta entities, `JsonLD`; with `sitemap` also `router.seo(site)` | |
+| `seo-google` | Google JSON-LD types, use together with `seo` | |
+| `sitemap` | `sawe::sitemap`: `#[sitemap]`, `Sitemap`, `RouterSitemap` | |
+| `proxy` | `ReverseProxy`, `IntoListenIp`, `ProxyError` | |
+| `acme` | `Acme`, `AcmeChallenge`, `AcmeError`, `WebServer::acme`, `ReverseProxy::run_acme` (with `proxy`) | |
+| `all` | `db`, `docs`, `fsread-par`, `md`, `templates`, `templates-build`, `seo`, `seo-google`, `sitemap`, `proxy`, `acme` | |
+| `all-pg` | like `all` with `db-pg` instead of `db` | |
+
+### `fsread-*`
+
+Each one enables `fsread` and switches on one optional part of [`ufs`](https://github.com/p1mo/ufs).
+
+| Feature | `ufs` feature / effect |
 | --- | --- |
-| *(no feature)* | Core `WebServer`, `ServerError`, `salvo`, and `tokio` re-exports. |
-| `db` | Enables both SQLx database backends (`db-pg` and `db-sqlite`) and exposes `sawe::database`. |
-| `db-pg` | Enables the SQLx PostgreSQL backend and exposes `sawe::database`. |
-| `db-sqlite` | Enables the SQLx SQLite backend and exposes `sawe::database`. |
-| `fsread` | Enables the Embeded & Static file reading. |
-| `fsread-par` | Enables the **fsread** & rayon feature. |
-| `templates` | `sawe::templates`: Handlebars rendering, UI-icon access, and Depot extension methods. |
-| `templates-build` | Enables the crate-root `sawe::build_uiicons` build-helper re-export. |
-| `docs` | OpenAPI router integration, `DocsStore`, `DocsDepotExt`, and the embedded Handlebars documentation layout. Its required Handlebars dependencies are enabled by this feature. |
-| `md` | Enables Markdown rendering support. |
-| `seo` | `sawe::seo`: HTML metadata helpers and Schema.org JSON-LD types. |
-| `seo-google` | Adds Google-focused JSON-LD type variants; use together with `seo`. |
-| `all` | Enables `db`, `docs`, `templates`, `templates-build`, `seo`, and `seo-google` (including both database drivers). |
+| `fsread-par` | `parallel` (Rayon) |
+| `fsread-mmap` | `mmap` |
+| `fsread-lz4` | `compression-lz4` |
+| `fsread-zstd` | `compression-zstd` |
+| `fsread-brotli` | `compression-brotli` |
+| `fsread-deflate` | `compression-deflate` |
+| `fsread-archives` | zip, tar and 7z |
+| `fsread-archive-zip` | `archive-zip` |
+| `fsread-archive-tar` | `archive-tar` |
+| `fsread-archive-7z` | `archive-7z` |
+| `fsread-archive-tar-bz2` | `archive-tar-bz2` |
+| `fsread-archive-tar-zst` | `archive-tar-zst` |
+| `fsread-archive-cpio` | `archive-cpio` |
+| `fsread-archive-iso` | `archive-iso` |
+| `fsread-archive-xar` | `archive-xar` |
+| `fsread-archive-udf` | `archive-udf` |
+| `fsread-archive-rar` | `archive-rar` |
+| `fsread-async` | `async` |
+| `fsread-tokio` | `tokio`, exports `EntryAsyncReader` and `WalkStream` |
+| `fsread-remote` | `remote` (OpenDAL, in-memory service), exports `Remote` |
+| `fsread-remote-http` | `remote-http` |
+| `fsread-remote-sftp` | `remote-sftp` |
+| `fsread-remote-ftp` | `remote-ftp` |
+| `fsread-remote-webdav` | `remote-webdav` |
+| `fsread-remote-s3` | `remote-s3` |
+| `fsread-remote-gcs` | `remote-gcs` |
+| `fsread-remote-azure` | `remote-azure` |
 
-### Common configurations
+## Server
 
-Server only:
-
-```toml
-sawe = "0.1"
-```
-
-Database access (enable both PostgreSQL and SQLite):
-
-```toml
-sawe = { version = "0.1", features = ["db"] }
-```
-
-PostgreSQL only:
-
-```toml
-sawe = { version = "0.1", features = ["db-pg"] }
-```
-
-SQLite only:
-
-```toml
-sawe = { version = "0.1", features = ["db-sqlite"] }
-```
-
-Reading & Embeding files:
-
-```toml
-sawe = { version = "0.1", features = ["fsread"] }
-```
-
-Reading & Embeding files & rayon:
-
-```toml
-sawe = { version = "0.1", features = ["fsread-par"] }
-```
-
-Markdown:
-
-```toml
-sawe = { version = "0.1", features = ["md"] }
-```
-
-Templates and icons:
-
-```toml
-sawe = { version = "0.1", features = ["templates"] }
-```
-
-OpenAPI documentation:
-
-```toml
-sawe = { version = "0.1", features = ["docs"] }
-```
-
-SEO and Schema.org types, including the Google-specific directory:
-
-```toml
-sawe = { version = "0.1", features = ["seo", "seo-google"] }
-```
-
-Everything:
-
-```toml
-sawe = { version = "0.1", features = ["all"] }
-```
-
-## Quick start: run the server
-
-`WebServer` accepts a Salvo router, a catcher, an optional shutdown timeout, a bind address, and a path for TLS files.
+`WebServer` serves HTTPS on one address over TCP (HTTP/1, HTTP/2) and QUIC (HTTP/3), and stops gracefully on Ctrl+C or `SIGTERM`.
 
 ```rust
-use sawe::{
-    salvo::{catcher::Catcher, prelude::Router},
-    tokio,
-    WebServer,
-};
 use std::time::Duration;
 
-#[tokio::main]
-async fn main() -> Result<(), sawe::Error> {
-    let router = Router::new();
+use sawe::salvo::catcher::Catcher;
+use sawe::salvo::prelude::*;
+use sawe::WebServer;
 
+#[handler]
+async fn hello() -> &'static str {
+    "hello"
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let server = WebServer::new(
-        router,
+        Router::new().get(hello),
         Catcher::default(),
-        Some(Duration::from_secs(10)),
-        ("127.0.0.1", 5800),
-        "./.sawe/tls",
-        None, // use sawe's default certificate subject alternative names
-    );
-
-    server.run().await
-}
-```
-
-Add your application routes to the `Router` before passing it to `WebServer::new`.
-
-### TLS files and HTTPS
-
-At startup, the server looks for these files inside the TLS directory:
-
-```text
-.sawe/tls/
-├── certs.pem
-└── key.pem
-```
-
-If **both files are absent**, `sawe` creates the directory and generates a self-signed certificate. The default subject alternative names are `localhost`, `127.0.0.1`, `0.0.0.0`, `::1`, and `::`.
-
-If the files already exist, the server reads them as the certificate chain and private key. Provide both files; a partial pair cannot be loaded.
-
-The server installs Salvo's `ForceHttps` hoop using the configured port. For the example above, browse to `https://127.0.0.1:5800`. A browser warning is expected when using the generated self-signed certificate.
-
-**Production:** supply a certificate trusted by your clients and its matching private key. The generated certificate is intended for local development, not public production traffic. Keep `key.pem` out of version control.
-
-## Database access with SQLx
-
-Enable `db`, `db-pg`, or `db-sqlite` to expose `sawe::database` (the database exports are also re-exported from the crate root). This module is a small keyed registry for SQLx `AnyPool` connection pools. It does not define an ORM or hide SQL: use the re-exported `sqlx` API to create queries, run migrations, and work with rows.
-
-### Choose a database driver
-
-| Feature | Backend |
-| --- | --- |
-| `db-pg` | PostgreSQL |
-| `db-sqlite` | SQLite |
-| `db` | Both PostgreSQL and SQLite |
-
-`db` is a convenience feature that enables `db-pg` and `db-sqlite`. The module calls `sqlx::any::install_default_drivers()` when `Database::new()` is created, so the enabled SQLx drivers are registered before an `AnyPool` is opened.
-
-### Public database types
-
-| Export | Definition / purpose |
-| --- | --- |
-| `sqlx` | Re-export of SQLx, available as `sawe::database::sqlx`. |
-| `ConnOptions` | Alias for `sqlx::any::AnyPoolOptions`. |
-| `ConnPool` | Alias for `sqlx::AnyPool`, the pooled connection type used by the registry. |
-| `Connection` | Alias for `sqlx::AnyConnection`. |
-| `Database<T>` | Stores `(key, ConnPool)` pairs. The key type must implement `PartialEq + Send + Sync + 'static`. |
-| `DatabaseHandler<T>` | Shared handler type: `Arc<tokio::sync::Mutex<Database<T>>>`. |
-| `DatabaseDepotExt<T>` | Salvo `Depot` extension trait for asynchronously retrieving a registered pool. |
-| `DatabaseError` | Database lookup and SQLx-related error type. |
-
-### Create a pool and register it
-
-`Database::new()` returns a `DatabaseHandler<T>` (an `Arc<tokio::sync::Mutex<_>>`), not a bare `Database<T>`. Create a pool with `ConnOptions`, add it under an application-defined key, and inject the shared handler into the router's request state.
-
-The following example uses SQLite; select the `db-sqlite` or `db` feature:
-
-```rust
-use sawe::database::{ConnPool, Database};
-
-#[derive(PartialEq)]
-pub enum MyType {
-    Sqlite,
-}
-
-#[tokio::main]
-async fn main() -> Result<(), sawe::Error> {
-    let db = Database::new();
-    let mut guard = db.lock().await;
-    guard.add(MyType::Sqlite, ConnPool::connect("sqlite://app.db?mode=rwc").await?);
-    drop(guard);
-
-    // inject "db" into your router
-}
-
-#[handler]
-async fn render_page(depot: &mut Depot) -> Result<String, Box<dyn std::error::Error>> {
-
-    let pool = depot.database(MyType::Sqlite).await?;
-
-    // Use pool here with your sql querys
-    
-}
-```
-
-**Important:** inject a `DatabaseHandler<T>` into the request `Depot` before calling `Depot::database`. The current implementation expects that state to exist and unwraps the lookup; a missing injected handler is therefore a programming/configuration error rather than a `DatabaseError`.
-
-### `Database<T>` methods
-
-| Method | Behaviour |
-| --- | --- |
-| `Database::new()` | Install SQLx's default `Any` drivers and create an empty shared database handler. |
-| `exists(key)` | Check whether a key is present. |
-| `add(key, pool)` | Append a key/pool pair to the registry. |
-| `get(key)` | Return a reference to the matching `(key, pool)` pair, if present. |
-| `Depot::database(key).await` | Resolve the injected registry and return a cloned pool, or `DatabasePoolNotFound`. |
-
-`add` does not reject duplicate keys. Use `exists` before adding if your application requires unique keys. The database error type also wraps SQLx and common I/O, formatting, UTF-8, parsing, and JSON errors.
-
-## Templates and assets
-
-Enable `templates` to use `sawe::templates`.
-
-### Register an entry and render a template
-
-Entries can be backed by a directory on disk or by an embedded.
-
-```rust
-use sawe::templates::{Direcotry, Templates};
-
-#[derive(serde::Serialize)]
-struct PageData {
-    title: String,
-}
-
-#[tokio::main]
-async fn main() -> Result<(), sawe::Error> {
-    let templs = Templates::new();
-    // or with icons
-    // let templs = Templates::new_with_icons("icons", embeded_icons!());
-    let mut guard = templs.lock().await;
-    guard.add("site", Direcotry::walk("./templates"))?;
-    drop(guard);
-
-    // inject "templs" into your router
-}
-
-#[handler]
-async fn render_page(depot: &mut Depot) -> Result<String, Box<dyn std::error::Error>> {
-
-    let data = PageData {
-        title: "Hello from sawe".to_string(),
-    };
-
-    let html = depot.tpl_render("site", "**/index.hbs", &data)?;
-
-    Ok(html)
-    
-}
-
-```
-
-Place an `index.hbs` file somewhere under `./templates`. The `search` argument is a `globset` pattern matched against asset paths; `**/index.hbs` matches an `index.hbs` file at any depth.
-
-The example uses Serde's derive macro. Add `serde = { version = "1", features = ["derive"] }` to your application's dependencies when deriving `Serialize` for your own data types.
-
-### Template API
-
-`Templates<T>` is keyed by an application-defined value `T` (`PartialEq + Send + Sync`).
-
-| Method | Purpose |
-| --- | --- |
-| `Templates::new()` | Create an empty template registry. |
-| `Templates::new_with_icons(key, icons)` | Create a registry with an embedded icon collection for a key. |
-| `add(key, entry)` | Register an entry; returns an error if the key already exists. |
-| `get_entry(key)` | Get a registered `Direcotry`. |
-| `find(key, pattern)` | Find matching asset bytes. |
-| `render(key, pattern, data)` | Render a matching Handlebars template from any `Serialize` value. |
-| `render_to_write(key, pattern, data, writer)` | Render a template directly into a writer. |
-| `render_with_context(key, pattern, context)` | Render with a Handlebars `Context`. |
-| `render_with_context_to_write(key, pattern, context, writer)` | Render a context directly into a writer. |
-| `register_template(key, pattern, name)` | Register a matching asset under a Handlebars template name. |
-| `render_template(name, value)` | Render a previously registered template using a `serde_json::Value`. |
-| `icon_find(key, search)` | Find an embedded icon by its exact lookup. |
-| `icon_par_find(key, search)` | Find an embedded icon using the partial lookup. |
-| `to_rw()` | Wrap the registry in `Arc<parking_lot::RwLock<_>>` for shared access. |
-
-The module also exposes:
-
-- `RwTemplates<T>` — the shared `Arc<RwLock<Templates<T>>>` type.
-- `EmbededIcons` and `embeded_icons` — UI-icon types/macros re-exported from `uiicons` (the spellings are part of the current API).
-- `build_uiicons` — the UI-icon build helper re-exported from the templates module.
-- `TemplatesDepotExt` — extension methods for using templates and icons from a Salvo `Depot`.
-- `StringExt::to_html()` — converts a `String` into Salvo's HTML `Text` responder.
-
-`TemplatesDepotExt` provides `icons_find`, `icons_par_find`, `tpl_find`, `tpl_render`, `tpl_render_to_write`, `tpl_render_with_context`, and `tpl_render_with_context_to_write`. The corresponding `RwTemplates<T>` value must be present in the request `Depot` for these helpers to work.
-
-## OpenAPI documentation
-
-Enable both `docs` and `templates` to use the documentation integration. `WebServer::add_oapi` accepts a title, version, route path, and Salvo router. It derives an OpenAPI document from that router and mounts the generated documentation route alongside it.
-
-```rust
-use sawe::{
-    salvo::{catcher::Catcher, prelude::Router},
-    WebServer,
-};
-use std::time::Duration;
-
-let router = Router::new();
-let api_router = Router::new();
-
-// Add your API endpoints to `api_router` before registering it.
-
-let mut server = WebServer::new(
-    router,
-    Catcher::default(),
-    Some(Duration::from_secs(10)),
-    ("127.0.0.1", 5800),
-    "./.sawe/tls",
-);
-
-server.add_oapi("Example API", "1.0.0", "/api/docs", api_router);
-
-// In an async context:
-// server.run().await?;
-```
-
-The docs feature provides:
-
-- `DocsStore` — stores the OpenAPI documents registered with the server.
-- `ArcDocsStore` — shared, lock-protected documentation-store type.
-- `DocsDepotExt` — `Depot` methods `docs_find(path)` and `docs_render(path, template)`.
-- `DEFAULT_DOCS_FILE` — the embedded Handlebars layout name, currently `documentation.hbs`.
-- `DocsError` — errors for missing documents, template rendering, serialization, and related operations.
-
-The documentation layout is embedded from `layouts/documentation.hbs`. `docs_render` renders a registered OpenAPI document with the selected embedded template.
-
-## SEO and structured data
-
-Enable `seo` to use `sawe::seo`.
-
-### HTML metadata
-
-The SEO module provides:
-
-- `BaseEntity` for standard document metadata such as title, description, author, robots directives, Googlebot directives, application name, theme color, canonical URL, favicon, Apple touch icon, and web manifest.
-- `OpenGraphEntity` for Open Graph tags.
-- `TwitterEntity` for Twitter card tags.
-- `Seo` for holding and rendering these entities and optional Bing / Google site-verification tokens.
-
-`Seo::new(bing_token, google_token)` creates the SEO helper. Use `set_base_entity`, `set_og_entity`, and `set_twitter_entity` to assign metadata entities, then call `meta_to_html()` to produce the corresponding markup.
-
-The entity structs derive Serde serialization and deserialization. Their fields are private in the current API, so populate custom values by deserializing them from a Serde-supported format (for example, JSON) rather than by assigning fields directly. This example uses `serde_json`, which your application must declare as a direct dependency:
-
-```rust
-use sawe::seo::{BaseEntity, Seo};
-
-fn render_head() -> Result<String, Box<dyn std::error::Error>> {
-    let base: BaseEntity = serde_json::from_str(
-        r#"{
-            "title": "Example",
-            "description": "An example website",
-            "canonical": "https://example.com/"
-        }"#,
+        Some(Duration::from_secs(10)), // graceful shutdown timeout
+        "0.0.0.0:8443",
+        "tls/cert.pem",
+        "tls/key.pem",
+        None, // names for a self-signed certificate
     )?;
 
-    let seo = Seo::new(None, None);
-    seo.set_base_entity(base);
-
-    Ok(seo.meta_to_html())
+    server.run().await?;
+    Ok(())
 }
 ```
 
-### Schema.org JSON-LD
+| Method | Description |
+| --- | --- |
+| `WebServer::new(router, catcher, timeout, addr, cert_path, keys_path, subject_alt_names)` | Parses `addr` and stores the settings. |
+| `add_oapi(title, version, path, router)` | Adds an OpenAPI router (`docs`). |
+| `acme(acme)` | Uses automatic certificates (`acme`). |
+| `run()` | Serves until shutdown. |
 
-The JSON-LD API is available through the same `seo` feature. It includes:
+**TLS:** if neither certificate nor key file exists, a self-signed pair is generated and written there. It is meant for local development. Keep the key out of version control.
 
-- `JsonLD` — the top-level JSON-LD document (`@context`, `@graph`, `@id`, and `@type`).
-- `GraphEntity` — a strongly typed entity with a broad set of Schema.org properties (the source identifies its vocabulary as Schema.org 30.1).
-- `TypeDirectory` — grouped enums for common types such as websites, organizations, local businesses, people, places, products, offers, reviews, articles, media, education, events, software, services, and more.
-- `Custom(String)` — a custom type name when a built-in variant does not fit.
+## Injecting values
 
-Example:
+Put any `Clone + Send + Sync + 'static` value into each request's `Depot`.
 
 ```rust
-use sawe::seo::{GraphEntity, JsonLD, TypeDirectory, Websites};
+use sawe::salvo::prelude::*;
+use sawe::{InjectDepotExt, InjectError, InjectExtension, RouterInjectExt};
 
-fn json_ld_script() -> Result<String, sawe::Error> {
-    let website = GraphEntity {
-        id: Some("https://example.com/#website".to_string()),
-        typedir: TypeDirectory::Websites(Websites::WebSite),
-        name: Some("Example".to_string()),
-        url: Some("https://example.com/".to_string()),
-        ..Default::default()
-    };
+#[derive(Clone)]
+struct Config {
+    name: String,
+}
 
-    let json_ld = JsonLD::new_graph(
-        vec![website],
-        "https://example.com/#structured-data",
-        TypeDirectory::Websites(Websites::WebSite),
-    );
+#[handler]
+async fn index(depot: &mut Depot) -> Result<String, InjectError> {
+    let config = depot.extension::<Config>()?;
+    let token = depot.extension_named::<String>("admin")?;
+    Ok(format!("{} {}", config.name, token.len()))
+}
 
-    json_ld.to_string_pretty(true)
+pub fn router() -> Router {
+    Router::new()
+        .inject(Config { name: "sawe".into() })          // by type
+        .inject_named("admin", String::from("secret"))   // by name
+        .hoop(InjectExtension::new(42u32))               // long form
+        .get(index)
 }
 ```
 
-`to_string(false)` and `to_string_pretty(false)` return JSON text. Pass `true` to wrap the JSON in an `application/ld+json` script element.
-
-Enable `seo-google` together with `seo` to expose the additional Google-oriented type enums, such as Google article, breadcrumb, carousel, event, product, recipe, review, software, video, and other rich-result types.
-
-## Public API map
-
-| Path | Main exports |
+| API | Description |
 | --- | --- |
-| `sawe` | `WebServer`, `ServerError`, `Error`, `salvo`, `tokio`; feature-gated SEO and template re-exports. |
-| `sawe::database` | `sqlx`, `ConnOptions`, `ConnPool`, `Connection`, `Database<T>`, `DatabaseHandler<T>`, `DatabaseDepotExt<T>`, and `DatabaseError` (requires `db`, `db-pg`, or `db-sqlite`). |
-| `sawe::server` | Server implementation and, with `docs`, `DocsStore`, `DocsDepotExt`, `DocsError` and related types. |
-| `sawe::fsread` | `Entry`, `EntryKind`, `Status`, `Compression`, `Codec` and `embed_dir!`. |
-| `sawe::templates` | `Templates<T>`, `RwTemplates<T>`, icon types, Depot extensions. |
-| `sawe::seo` | `Seo`, metadata entities, `JsonLD`, `GraphEntity` and `TypeDirectory` (requires `seo`). |
-| `sawe::markdown` | `Markdown`, `MarkdownDepot` and comark's `Options`, `Plugins` (requires `md`). |
-| `sawe::build_uiicons` | UI-icon build helper (crate-root re-export requires `templates-build`). |
+| `InjectExtension::new(value)` / `::named(name, value)` | Hoop storing the value by type or name. |
+| `name()`, `value()`, `into_inner()` | Accessors on the hoop. |
+| `router.inject(value)` / `inject_named(name, value)` | Shorthand on `Router`. |
+| `depot.extension::<T>()` / `extension_named::<T>(name)` | Read it back, `Err(InjectError)` if missing. |
+| `depot.has_extension::<T>()` | Whether a value of that type exists. |
+
+A second value of the same type replaces the first unless it is named. Wrap expensive values in an `Arc`.
+
+## Reverse proxy
+
+Feature `proxy`. Routes by host name and listens on **80 and 443**. You pass only the IP.
+
+```rust
+use sawe::ReverseProxy;
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut proxy = ReverseProxy::new("0.0.0.0");
+    proxy.add_proxy("app.localhost", "http://127.0.0.1:3000");
+    proxy.add_proxy("api.localhost", "http://127.0.0.1:4000");
+
+    proxy.run(None, "tls/cert.pem", "tls/key.pem", None).await?;
+    Ok(())
+}
+```
+
+| API | Description |
+| --- | --- |
+| `ReverseProxy::new(ip)` | `&str`, `String`, `IpAddr`, `Ipv4Addr`, `Ipv6Addr` or `SocketAddr` (`IntoListenIp`). A port is ignored. |
+| `add_proxy(domain, target)` | Adds a route. Returns `&mut Self`. |
+| `domains()` / `listen_ip()` | The configured domains and IP. |
+| `build()` | Only the Salvo `Router`, for your own server. |
+| `run(timeout, cert_path, keys_path, subject_alt_names)` | Serves with certificate files. HTTP requests for proxied domains are redirected to HTTPS. |
+| `run_acme(&acme, timeout)` | Serves with automatic certificates (`acme`). |
+
+The original `Host` header is passed to the target. Binding to 80 and 443 usually needs elevated rights.
+
+## Automatic certificates (ACME)
+
+Feature `acme`. Gets and renews Let's Encrypt certificates, serves HTTPS and redirects HTTP.
+
+```rust
+use sawe::salvo::catcher::Catcher;
+use sawe::salvo::prelude::*;
+use sawe::{Acme, ReverseProxy, WebServer};
+
+// reverse proxy: the proxied domains get certificates automatically
+pub async fn proxy() -> Result<(), Box<dyn std::error::Error>> {
+    let mut acme = Acme::new();
+    acme.contact("admin@example.com").cache_path("tls/acme");
+
+    let mut proxy = ReverseProxy::new("0.0.0.0");
+    proxy.add_proxy("example.com", "http://127.0.0.1:3000");
+    proxy.run_acme(&acme, None).await?;
+    Ok(())
+}
+
+// WebServer: name the domains on `Acme`
+pub async fn server(router: Router) -> Result<(), Box<dyn std::error::Error>> {
+    let mut acme = Acme::new();
+    acme.domain("example.com").staging(true);
+
+    // certificate paths are ignored when `acme` is set
+    let mut server = WebServer::new(router, Catcher::default(), None, "0.0.0.0:443", "unused", "unused", None)?;
+    server.acme(acme);
+    server.run().await?;
+    Ok(())
+}
+
+// any router
+pub async fn any(router: Router) -> Result<(), Box<dyn std::error::Error>> {
+    let mut acme = Acme::new();
+    acme.domain("example.com");
+    acme.serve("0.0.0.0:443".parse()?, router, None, None).await?;
+    Ok(())
+}
+```
+
+| `Acme` method | Description |
+| --- | --- |
+| `contact(email)` | Address for expiry warnings. |
+| `domain(name)` | Domain to certify. `run_acme` adds the proxied ones. |
+| `cache_path(dir)` | Account key and certificates, default `acme`. Keep this folder. |
+| `staging(bool)` | Let's Encrypt test servers (not trusted by browsers). |
+| `directory(name, url)` | Another ACME authority. |
+| `challenge(AcmeChallenge::Http01 \| TlsAlpn01)` | Default `Http01`. |
+| `http_port(port)` | Redirect and challenge port, default 80. |
+| `domains()` | Normalized, de-duplicated domains. |
+| `serve(https_addr, router, catcher, timeout)` | Obtain certificates and serve. |
+
+The domains must point to your machine, and ports 80 and 443 must be reachable. Test with `staging(true)` first. If the authority refuses, the error is only logged, so check the log on the first run.
+
+## Files (`fsread`)
+
+`sawe::fsread` re-exports [`ufs`](https://github.com/p1mo/ufs): `bind_dir!`, `UFS`, `Entry`, `EntryReader`, `Statics`, `Walker`, `Algorithm`, `Limits`, `FsError` and the crate itself as `sawe::ufs`. `Directory` is an alias for `UFS`.
+
+```rust
+use sawe::{bind_dir, UFS};
+
+fn main() -> Result<(), sawe::FsError> {
+    // compiled into the binary, relative to your Cargo.toml
+    let embedded: UFS = bind_dir!("src", root = true);
+
+    // read from disk at runtime (absolute entry paths)
+    let on_disk = UFS::statics("src")?;
+
+    for entry in embedded.iter().chain(on_disk.iter()) {
+        println!("{} ({} bytes)", entry.path().display(), entry.content()?.len());
+    }
+    Ok(())
+}
+```
+
+Compressed entries are decompressed on every `content()` call.
+
+## Templates and icons
+
+Feature `templates`. `Templates<K>` keeps file sets under keys and renders them with Handlebars. `K` is any `PartialEq` type.
+
+```rust
+use std::sync::Arc;
+
+use sawe::salvo::prelude::*;
+use sawe::{InjectExtension, StringExt, Templates, TemplatesDepotExt, UFS};
+
+#[handler]
+async fn page(depot: &mut Depot, res: &mut Response) {
+    match depot.tpl_render("site", "**/index.hbs", &()) {
+        Ok(html) => res.render(html.to_html()),
+        Err(_) => res.status_code = Some(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
+pub fn router() -> Result<Router, Box<dyn std::error::Error>> {
+    let templates = Templates::<&str>::new(); // Arc<RwLock<Templates<_>>>
+    templates.write().unwrap().add("site", UFS::statics("templates")?)?;
+
+    Ok(Router::new()
+        .hoop(InjectExtension::new(Arc::clone(&templates)))
+        .get(page))
+}
+```
+
+The `search` argument is a glob matched against the entry path, for example `**/index.hbs`.
+
+**`Templates<K>`**
+
+| Method | Description |
+| --- | --- |
+| `new()` / `new_with_icons(key, icons)` | Returns `Arc<RwLock<Templates<K>>>`. |
+| `add(key, ufs)` | Register a file set. Keys are unique. |
+| `get_entry(key)` / `find(key, search)` | The file set, or one file's bytes. |
+| `icon_find(key, name)` / `icon_par_find(key, name)` | Icon bytes. |
+| `render` / `render_to_write` | Render a file with data. |
+| `render_with_context` / `render_with_context_to_write` | Render with a Handlebars `Context`. |
+| `register_template(key, search, name)` / `register_template_str(name, source)` | Register named templates and partials. |
+| `render_template(name, json)` | Render a registered template. |
+
+**`TemplatesDepotExt<K>` on `Depot`:** `tpl_find`, `tpl_render`, `tpl_render_to_write`, `tpl_render_with_context`, `tpl_render_with_context_to_write`, `icons_find`, `icons_par_find`.
+
+Also exported: `StringExt::to_html()`, `Context`, `EmbeddedIcons`, `embedded_icons!` and `sawe::handlebars`.
+
+## Markdown
+
+Feature `md`. Every file in a set is converted to HTML when you `add` it, then rendered as a Handlebars template on request.
+
+```rust
+use sawe::salvo::prelude::*;
+use sawe::{Markdown, MarkdownDepot, RouterInjectExt, UFS};
+
+#[handler]
+async fn doc(depot: &mut Depot, res: &mut Response) {
+    match depot.md_render("docs", "**/intro.md", &()) {
+        Ok(html) => res.render(Text::Html(html)),
+        Err(_) => res.status_code = Some(StatusCode::NOT_FOUND),
+    }
+}
+
+pub fn router() -> Result<Router, Box<dyn std::error::Error>> {
+    let markdown = Markdown::<&str>::new();
+    markdown.write().unwrap().add("docs", UFS::statics("docs")?)?;
+
+    Ok(Router::new().inject(markdown).get(doc))
+}
+```
+
+| API | Description |
+| --- | --- |
+| `Markdown::new()` | Returns `Arc<RwLock<Markdown<K>>>`. |
+| `set_options(Options)` / `set_plugins(Plugins)` | comrak settings, set before `add`. |
+| `add(key, ufs)` / `add_with_plugins(key, ufs)` | Parse and store a file set. |
+| `len`, `is_empty`, `keys`, `contains`, `index_of` | Inspect the registry. |
+| `depot.md_find(key, search)` | The rendered HTML. |
+| `depot.md_render(key, search, data)` | The HTML run through Handlebars. |
+
+## Database
+
+Features `db`, `db-pg` or `db-sqlite`. Named sqlx pools shared through the `Depot`. `sawe::sqlx` is re-exported.
+
+```rust
+use sawe::salvo::prelude::*;
+use sawe::{ConnPoolOptions, Database, DatabaseDepotExt, DatabaseError, InjectDatabase};
+
+#[handler]
+async fn users(depot: &mut Depot) -> Result<String, DatabaseError> {
+    let pool = depot.database("main").await?;
+    let count: i64 = sawe::sqlx::query_scalar("select count(*) from users")
+        .fetch_one(&pool)
+        .await?;
+    Ok(count.to_string())
+}
+
+pub async fn router(url: &str) -> Result<Router, DatabaseError> {
+    let db = Database::<&str>::new();
+    db.open_with("main", url, ConnPoolOptions::new().max_connections(20)).await?;
+
+    Ok(Router::new().hoop(InjectDatabase::new(db)).get(users))
+}
+```
+
+The example uses `sqlx::query_scalar`, so add `sqlx` to your own `Cargo.toml` if you need its macros or derives.
+
+| API | Description |
+| --- | --- |
+| `ConnPool`, `ConnPoolOptions`, `DRIVER` | Types for the enabled driver. |
+| `connect(url)` / `connect_with(url, options)` | Open a pool without storing it. |
+| `install_drivers()` | Registers `AnyPool` drivers. |
+| `Database::new()` | Empty registry, cheap to clone. |
+| `open(key, url)` / `open_with(key, url, options)` | Connect and store. |
+| `insert`, `get`, `require`, `contains`, `remove`, `keys`, `len`, `is_empty` | Manage pools. |
+| `InjectDatabase::new(db)` | Hoop that adds the registry to requests. |
+| `depot.database(key)` / `depot.registry::<K>()` | Pool or registry for the request. |
+
+Returning `DatabaseError` from a handler renders a 500 without the driver message.
+
+## SEO and JSON-LD
+
+Feature `seo`, plus `seo-google` for Google types.
+
+### Automatic meta
+
+Set the site up once. With `seo` **and** `sitemap`, every route then gets its `<head>` from that base, the route and its `#[sitemap]` attribute.
+
+```rust
+use sawe::salvo::prelude::*;
+use sawe::sitemap::prelude::*;
+use sawe::{RouterSeoExt, SeoDepotExt, SiteMeta};
+
+#[sitemap(title = "Blog", description = "All posts")]
+#[handler]
+async fn blog(depot: &mut Depot) -> Result<Text<String>, StatusError> {
+    render(depot.page_meta().map_err(|_| StatusError::internal_server_error())?)
+}
+
+#[sitemap(schema = "BlogPosting", image = "/img/post.png")]
+#[handler]
+async fn post(req: &mut Request, depot: &mut Depot) -> Result<Text<String>, StatusError> {
+    let mut page = depot.page_meta().map_err(|_| StatusError::internal_server_error())?;
+    // only what the route can not know
+    page.title(req.param::<String>("slug").unwrap_or_default())
+        .published("2026-12-01")
+        .author("Jane Doe");
+    render(page)
+}
+
+fn render(page: sawe::PageMeta) -> Result<Text<String>, StatusError> {
+    let head = page.head().map_err(|_| StatusError::internal_server_error())?;
+    Ok(Text::Html(format!("<!doctype html><html><head>{head}</head><body></body></html>")))
+}
+
+pub fn router() -> Router {
+    let mut site = SiteMeta::new("https://example.com", "Example");
+    site.description("What the site is about")
+        .image("/img/og.png")
+        .logo("/img/logo.png")
+        .theme_color("#14201f");
+
+    Router::with_path("blog")
+        .get(blog)
+        .push(Router::with_path("{slug}").get(post))
+        .seo(site) // call it last, on your root router
+}
+```
+
+In a Handlebars template, insert the result unescaped: `{{{head}}}`.
+
+What is filled in automatically:
+
+| Value | Source, first match wins |
+| --- | --- |
+| title | handler, `title`, last path segment (`hello-world` → `Hello world`), site name |
+| description | handler, `description` or the handler's doc comment, site |
+| image | handler, `image`, site. With an image the Twitter card is `summary_large_image`. |
+| canonical, `og:url` | `base_url` + request path without query. The `Host` header is never used. |
+| `og:type` | `article` for `Article`, `NewsArticle`, `BlogPosting`, else `website` |
+| robots | handler, `noindex`, site (`index, follow`) |
+| modified date | handler, `lastmod` |
+| JSON-LD | `Organization`, `WebSite`, the page, and `BreadcrumbList` from parent routes |
+
+Doc comments become public descriptions when there is no `description`, so write them for visitors.
+
+| API | Description |
+| --- | --- |
+| `SiteMeta::new(base_url, name)` | The base. Setters: `title_template`, `description`, `locale`, `image`, `image_alt`, `theme_color`, `author`, `robots`, `twitter_site`, `icon`, `apple_touch_icon`, `manifest`, `logo`, `same_as`, `bing_verification`, `google_verification`. |
+| `site.page(path)` | A `PageMeta` without a router (`seo` alone). |
+| `PageMeta` setters | `title`, `description`, `image`, `image_alt`, `schema`, `robots`, `noindex`, `author`, `published`, `modified`, `canonical`, `breadcrumbs`, `entity(GraphEntity)`. |
+| `page.head()` | Meta tags and JSON-LD. |
+| `meta_to_html()`, `json_ld()`, `json_ld_to_html()` | The single parts. |
+| `full_title()`, `canonical_url()` | Computed values. |
+| `router.seo(site)` / `SeoMeta::new(site, &router)` | Hoop that prepares the `PageMeta` of each request. |
+| `depot.page_meta()` | The prepared copy (`SeoDepotExt`). |
+
+### Manual meta
+
+The meta entities have private fields. Build them with `Default` or deserialize them.
+
+```rust
+use sawe::{BaseEntity, GraphEntity, OpenGraphEntity, Seo, TwitterEntity, TypeDirectory};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let base: BaseEntity = serde_json::from_value(serde_json::json!({
+        "title": "My site",
+        "description": "What it does",
+        "canonical": "https://example.com/"
+    }))?;
+
+    let seo = Seo::new(None, None); // bing token, google token
+    seo.set_base_entity(base);
+    seo.set_og_entity(OpenGraphEntity::default());
+    seo.set_twitter_entity(TwitterEntity::default());
+    println!("{}", seo.meta_to_html());
+
+    let jsonld = sawe::JsonLD::new_graph(
+        vec![GraphEntity::default()],
+        "https://example.com/#website",
+        TypeDirectory::Custom("WebSite".into()),
+    );
+    println!("{}", seo.meta_to_html_with_jsonld(jsonld)?);
+    Ok(())
+}
+```
+
+This example also needs `serde_json` in your dependencies.
+
+| API | Description |
+| --- | --- |
+| `BaseEntity` | `title`, `description`, `author`, `robots`, `googlebot`, `application_name`, `theme_color`, `canonical`, `icon` (mime, href), `apple_touch_icon`, `manifest`. |
+| `OpenGraphEntity`, `TwitterEntity` | Fields use the `og:*` and `twitter:*` names when deserialized. |
+| `Seo::new(bing_token, google_token)` | Meta and JSON-LD holder. |
+| `set_base_entity`, `set_og_entity`, `set_twitter_entity` | Set the entities. |
+| `set_json_grapth`, `push_json_grapth` | Edit the stored JSON-LD graph. |
+| `json_to_html()` | The stored graph as a script tag. |
+| `meta_to_html()` | Meta and verification tags. |
+| `meta_to_html_with_jsonld(jsonld)` | The same plus the given JSON-LD script tag. |
+| `bing_verification()`, `google_verification()` | Single verification tags. |
+| `JsonLD::new_graph`, `set_grapth`, `push_grapth` | Build a `@graph`. |
+| `JsonLD::to_string(script_tag)` / `to_string_pretty(script_tag)` | Serialize. |
+| `GraphEntity` | Typed Schema.org properties (vocabulary 30.1). |
+| `TypeDirectory` | Grouped types (`General`, `Websites`, `Organizations`, `Products`, …) and `Custom(String)`. |
+
+All values are HTML-escaped in the output.
+
+## Sitemap
+
+Feature `sitemap`. Builds `sitemap.xml` from the static `GET` routes of a router.
+
+```rust
+use sawe::salvo::prelude::*;
+use sawe::sitemap::prelude::*;
+
+/// Start page.
+#[sitemap(name = "home", changefreq = "weekly", priority = 1.0, lastmod = "2026-12-01")]
+#[handler]
+async fn home() -> &'static str {
+    "home"
+}
+
+#[sitemap(name = "post", changefreq = "monthly")]
+#[handler]
+async fn post() -> &'static str {
+    "post"
+}
+
+fn main() -> Result<(), SitemapError> {
+    let router = Router::new()
+        .get(home)
+        .push(Router::with_path("posts/{id}").get(post));
+
+    let mut sitemap = router.sitemap("https://example.com")?;
+    sitemap.add_named("/posts/1", "post")?; // parameter routes are added by hand
+    println!("{}", sitemap.to_xml());
+    Ok(())
+}
+```
+
+**`#[sitemap(...)]`** goes directly above `#[handler]` or `#[endpoint]`: `name`, `description` (default: doc comment), `changefreq`, `priority` (0.0 to 1.0), `lastmod` (`YYYY-MM-DD` or W3C datetime), `exclude`. For [automatic meta](#seo-and-json-ld): `title`, `image`, `schema`, `noindex` (also leaves the route out of the sitemap).
+
+| API | Description |
+| --- | --- |
+| `router.sitemap(base_url)` | Discover routes (`RouterSitemap`). |
+| `add_path(path)` / `add_named(path, name)` | Add concrete URLs. |
+| `urls`, `by_path`, `by_name`, `iter_named`, `len`, `is_empty` | Query entries. |
+| `to_xml()` / `render()` / `Display` | Output XML. |
+| `SitemapUrl` | `path`, `name`, `description`, `lastmod`, `changefreq`, `priority` and the `set_name`, `set_description`, `set_lastmod` setters. |
+| `ChangeFreq`, `Priority`, `is_w3c_datetime`, `SitemapError` | Value types and errors. |
+
+Routes with `{param}` or `*`, non-`GET` routes and host, scheme or port filtered routes are not discovered.
+
+## OpenAPI docs
+
+Feature `docs`. `add_oapi` publishes the OpenAPI JSON of a router and keeps it in a `DocsStore` that handlers can render with the built-in layout.
+
+```rust
+use sawe::salvo::catcher::Catcher;
+use sawe::salvo::oapi::endpoint;
+use sawe::salvo::prelude::*;
+use sawe::{DocsDepotExt, WebServer, DEFAULT_DOCS_FILE};
+
+#[endpoint]
+async fn ping() -> &'static str {
+    "pong"
+}
+
+#[handler]
+async fn docs_page(depot: &mut Depot, res: &mut Response) {
+    match depot.docs_render("/api-doc/openapi.json", DEFAULT_DOCS_FILE) {
+        Ok(html) => res.render(Text::Html(html)),
+        Err(_) => res.status_code = Some(StatusCode::NOT_FOUND),
+    }
+}
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut server = WebServer::new(
+        Router::with_path("docs").get(docs_page),
+        Catcher::default(),
+        None,
+        "0.0.0.0:8443",
+        "tls/cert.pem",
+        "tls/key.pem",
+        None,
+    )?;
+
+    server.add_oapi("My API", "1.0.0", "/api-doc/openapi.json", Router::with_path("api/ping").get(ping));
+    server.run().await?;
+    Ok(())
+}
+```
+
+| API | Description |
+| --- | --- |
+| `DocsStore::new`, `add`, `get`, `docs_render` | The stored documents and layout renderer. |
+| `depot.docs_find(path)` | The `OpenApi` registered under `path`. |
+| `depot.docs_render(path, template_glob)` | Render it, usually with `DEFAULT_DOCS_FILE`. |
+| `ArcDocsStore`, `DocsError` | Shared store type and errors. |
+
+## Build script
+
+With `templates-build`, call `sawe::build()` from `build.rs` to generate the `uiicons` embed, then load it with `sawe::embedded_icons!()`.
+
+```toml
+[build-dependencies]
+sawe = { version = "0.1", features = ["templates-build"] }
+```
+
+```rust
+fn main() -> Result<(), sawe::Error> {
+    sawe::build()
+}
+```
+
+## Errors
+
+Each module has its own error type: `ServerError`, `InjectError`, `ProxyError`, `AcmeError`, `DatabaseError`, `TemplatesError`, `MarkdownError`, `DocsError`, `SeoError`, `SitemapError` and `FsError`. All except `SitemapError` convert into `sawe::Error`.
 
 ## Development
 
@@ -482,8 +671,8 @@ Check the default build and the complete feature set:
 
 ```bash
 cargo check
-cargo check --all-features
-cargo test --all-features
+cargo check --features all
+cargo test --features all
 cargo fmt -- --check
 ```
 
